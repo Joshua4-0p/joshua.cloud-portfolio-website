@@ -22,7 +22,6 @@ const Label = ({ children, id }: { children: React.ReactNode; id?: string }) => 
 );
 
 export default function Community() {
-  const talk = talks[0];
   return (
     <section id="community" aria-labelledby="community-title" className="px-5 pb-24 pt-8 md:px-10 md:pb-36">
       <div className="mx-auto max-w-[1600px]">
@@ -37,22 +36,34 @@ export default function Community() {
 
         <div id="talks" className="mt-20 grid scroll-mt-24 gap-10 md:grid-cols-12">
           <div className="md:col-span-5">
-            <Label>TALK</Label>
-            <p className="font-display text-[clamp(32px,4vw,60px)]">{talk.title}</p>
-            <p className="mt-4 font-mono text-xs tracking-wide text-copper-hi">{talk.date} · {talk.host}</p>
-            <p className="mt-4 text-[15px] leading-relaxed text-bone/80">{talk.format}</p>
+            <Label>TALKS</Label>
+            <ul className="space-y-12">
+              {talks.map((talk) => (
+                <li key={talk.title}>
+                  <p className="font-display text-[clamp(28px,3.4vw,52px)]">{talk.title}</p>
+                  <p className="mt-4 font-mono text-xs tracking-wide text-copper-hi">{talk.date} · {talk.host}</p>
+                  <p className="mt-4 text-[15px] leading-relaxed text-bone/80">{talk.format}</p>
+                </li>
+              ))}
+            </ul>
           </div>
-          <div className="grid grid-cols-2 gap-4 md:col-span-7">
+          <div className="grid grid-cols-2 content-start gap-4 md:col-span-7 md:grid-cols-3">
             <figure>
-              <img src="/images/flyer-640.webp" srcSet="/images/flyer-640.webp 640w, /images/flyer-1280.webp 1280w" sizes="(min-width:768px) 28vw, 45vw"
+              <img src="/images/flyer-cicd-640.webp" srcSet="/images/flyer-cicd-640.webp 640w, /images/flyer-cicd-1280.webp 1024w" sizes="(min-width:768px) 19vw, 45vw"
+                alt="Flyer for the educloud academy ECA Ambassador Technical Session CI/CD Demystified, with Josue and Numfor Precious"
+                width={640} height={800} loading="lazy" className="aspect-square w-full rounded-2xl object-cover object-top" />
+              <figcaption className="mt-2 font-mono text-[11px] text-ash">Session flyer — 29 Nov 2026</figcaption>
+            </figure>
+            <figure>
+              <img src="/images/flyer-640.webp" srcSet="/images/flyer-640.webp 640w, /images/flyer-1280.webp 1280w" sizes="(min-width:768px) 19vw, 45vw"
                 alt="Flyer for the talk The Unbreakable Cloud — Observability & Disaster Recovery on AWS, by Cloud Builders Africa and educloud academy"
                 width={640} height={625} loading="lazy" className="aspect-square w-full rounded-2xl object-cover" />
               <figcaption className="mt-2 font-mono text-[11px] text-ash">Talk flyer — 31 Oct 2026</figcaption>
             </figure>
-            <figure>
-              <img src="/images/speaker-640.webp" srcSet="/images/speaker-640.webp 640w, /images/speaker-1280.webp 1280w" sizes="(min-width:768px) 28vw, 45vw"
+            <figure className="col-span-2 md:col-span-1">
+              <img src="/images/speaker-640.webp" srcSet="/images/speaker-640.webp 640w, /images/speaker-1280.webp 1280w" sizes="(min-width:768px) 19vw, 90vw"
                 alt="Josue in a green suit on an event stage in front of a Build Innovate Create Impact backdrop"
-                width={640} height={853} loading="lazy" className="aspect-square w-full rounded-2xl object-cover object-top" />
+                width={640} height={853} loading="lazy" className="aspect-[4/3] w-full md:aspect-square rounded-2xl object-cover object-top" />
               <figcaption className="mt-2 font-mono text-[11px] text-ash">On stage</figcaption>
             </figure>
           </div>

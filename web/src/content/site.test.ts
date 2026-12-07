@@ -16,4 +16,4 @@ test('AC11: About story does not pre-empt the drum messages (guitar, drawing)', 
   expect(profile.aboutStory).not.toMatch(/guitar|manga|cartoon|Level 300/i);
 });
 test('no invented AfriPay role', () => { expect(projects.find(p => p.slug === 'afripay')!.role).not.toMatch(/full-stack developer/i); });
-test('AWS certification listed first', () => { expect(achievements[0].name).toBe('AWS Certified Cloud Practitioner'); });
+test('AWS hackathon win listed first', () => { expect(achievements[0].name).toBe('Winner — AWS Student Builder Challenge 2026'); });

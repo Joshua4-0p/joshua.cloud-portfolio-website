@@ -49,6 +49,8 @@ ID number, date of birth, phone / WhatsApp numbers, home address, CGPA, the orig
 More learning projects (one line, no card): Microfinance customer segmentation with K-means (Python, Nov 2024 – Feb 2025); Behaviour-Driven Development with Cucumber (Nov 2024 – Feb 2025).
 
 ## Achievements & certifications
+- **Winner — AWS Student Builder Challenge 2026**, #2 on the Builder Center winners list (owner-confirmed 7 Dec 2026; shown as "Winner", the #2 is on the list). Winners list: https://builder.aws.com/build/hackathons/3bff5627-ef21-3bfc-acfc-fce21d39a4f6/aws-student-builder-challenge-build-your-tech-superpower?tab=winners — project write-up: https://builder.aws.com/project/3Llh10RPVVw2ptk9ezicfbyXdT7/joshuacloud-before-sns-there-was-the-drum . AWS Builder Center "Hackathon Winner" certificate for this portfolio, "Joshua.Cloud: Before SNS, there was the drum" (certificate dated Nov 2026, signed by Rick Suttles, Director, AWS Builder Center). Certificate PDF published at /certificates/.
+- **Organizer — first AWS Student Community Day, University of Buea** (AWS SCD UB 2026), Saturday 21 Nov 2026, Chariot Hotel, Buea. Certificate of Recognition signed by Tidding Ramsey Binda, AWS SBG Lead.
 - **AWS Certified Cloud Practitioner** — Amazon Web Services, issued Oct 2026 (expires Oct 2029). Credly badge (owner-supplied 6 Nov): https://www.credly.com/badges/b7d15f04-a22c-493a-8009-329815d638e9
 - 3rd place — Dev War, Hustlers Community (time-limited coding competition).
 - Huawei — 5G Basics (31 May 2025): https://www.credly.com/badges/47b51132-394c-49cf-93b6-74631061a79a/public_url
@@ -62,6 +64,7 @@ More learning projects (one line, no card): Microfinance customer segmentation w
 - **PyCon Cameroon 2026** — Event logistics & operations volunteer at the first PyCon Cameroon, Yaoundé, 17–19 Sep 2026.
 - **GDG on Campus University of Buea** — Core team, Education team (Oct 2025 – present): runs workshops and training sessions on campus.
 - **Hult Prize at University of Buea** — Core organizing team (Oct 2025 – present).
+- **Talk:** "CI/CD Demystified — Unit Testing & Deploying Apps with Jest, GitHub & AWS", ECA Ambassador Technical Session, educloud academy, co-speaker with Numfor Precious (Software Engineer), live on Google Meet, Sun 29 Nov 2026, 7 PM.
 - **Talk:** "The Unbreakable Cloud — Observability & Disaster Recovery on AWS", guest speaker, Cloud Builders Africa × educloud academy, online, 31 Oct 2026 (security on AWS: KMS, Secrets Manager, Security Groups, NACLs; HA & DR patterns).
 - **Onsite sessions** at Orange Digital Center Club, Buea (Jan 2026 photos) with AWS Cloud Club UB.
 - **Writing (dev.to/joshuaer):**

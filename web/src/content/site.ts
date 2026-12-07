@@ -94,6 +94,7 @@ export const superpowers: { index: string; title: string; skills: string[]; proo
     title: 'DevOps & Monitoring',
     skills: ['Linux (Ubuntu, Kali)', 'Apache', 'SSL/TLS', 'Nagios', 'CI/CD (Amplify)', 'Infrastructure as Code (CDK)'],
     proofs: [
+      { label: 'Talk: CI/CD Demystified', href: '#talks' },
       { label: 'Apache + Nagios project', href: '#project-apache-nagios' },
       { label: 'This portfolio', href: '#project-talking-drum' },
     ],
@@ -216,7 +217,11 @@ export const projects: Project[] = [
     stack: ['Next.js', 'AWS Amplify Hosting', 'Amazon API Gateway', 'AWS Lambda', 'Amazon DynamoDB', 'Amazon SNS', 'Amazon CloudWatch Synthetics', 'AWS CDK'],
     decisions: 'Static Next.js site on AWS Amplify Hosting; the Drum Telegraph runs on API Gateway + Lambda + DynamoDB + SNS; monitored by CloudWatch Synthetics; infrastructure in AWS CDK.',
     outcome: 'Play the drum below and your rhythm is published through Amazon SNS.',
-    links: [{ label: 'Repo', href: REPO }],
+    links: [
+      { label: 'Repo', href: REPO },
+      { label: 'Write-up on AWS Builder Center', href: 'https://builder.aws.com/project/3Llh10RPVVw2ptk9ezicfbyXdT7/joshuacloud-before-sns-there-was-the-drum' },
+      { label: 'Hackathon winner certificate (PDF)', href: '/certificates/aws-student-builder-challenge-2026.pdf' },
+    ],
     learning: false,
     tags: ['AWS', 'Serverless', 'Creative'],
   },
@@ -228,6 +233,8 @@ export const moreProjects = [
 ];
 
 export const achievements: { name: string; issuer: string; date: string; href?: string }[] = [
+  { name: 'Winner — AWS Student Builder Challenge 2026', issuer: 'AWS Builder Center · #2 on the winners list, for this portfolio', date: 'Nov 2026', href: 'https://builder.aws.com/build/hackathons/3bff5627-ef21-3bfc-acfc-fce21d39a4f6/aws-student-builder-challenge-build-your-tech-superpower?tab=winners' },
+  { name: 'Organizer — first AWS Student Community Day, University of Buea', issuer: 'AWS Student Builder Group, University of Buea', date: '21 Nov 2026', href: '/images/aws-scd-ub-2026-organizer-1280.webp' },
   { name: 'AWS Certified Cloud Practitioner', issuer: 'Amazon Web Services', date: 'Oct 2026', href: 'https://www.credly.com/badges/b7d15f04-a22c-493a-8009-329815d638e9' },
   { name: '3rd place — Dev War', issuer: 'Hustlers Community', date: '' },
   { name: '5G Basics', issuer: 'Huawei', date: '31 May 2025', href: 'https://www.credly.com/badges/47b51132-394c-49cf-93b6-74631061a79a/public_url' },
@@ -277,6 +284,12 @@ export const community: { org: string; role: string; period: string; summary: st
 
 export const talks: { title: string; host: string; date: string; format: string }[] = [
   {
+    title: 'CI/CD Demystified — Unit Testing & Deploying Apps with Jest, GitHub & AWS',
+    host: 'educloud academy, ECA Ambassador Technical Session',
+    date: '29 Nov 2026',
+    format: 'Co-speaker with Numfor Precious (Software Engineer), live on Google Meet',
+  },
+  {
     title: 'The Unbreakable Cloud — Observability & Disaster Recovery on AWS',
     host: 'Cloud Builders Africa × educloud academy',
     date: '31 Oct 2026',
@@ -325,6 +338,6 @@ export const PUNCHLINE =
   'Before SNS, there was the drum. Drummer = publisher, rhythm = message, villages = subscribers. I build the modern version on AWS →';
 export const SECRET_PHRASE = 'LLHL';
 export const CULTURAL_FRAMING = 'inspired by the talking-drum and slit-drum traditions of Cameroon and West & Central Africa';
-export const LAST_UPDATED = '6 Nov 2026';
+export const LAST_UPDATED = '7 Dec 2026';
 // Live Amplify URL (Task 4 sets it; also used by canonical, OG, sitemap).
 export const SITE_URL = 'https://main.d2edrxdeaouf1j.amplifyapp.com';

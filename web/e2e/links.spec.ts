@@ -3,6 +3,7 @@ import { test, expect } from './fixtures';
 // Hosts that refuse scripted requests but open in a browser. Each was checked by hand in a real browser (docs/submission/qa.md).
 const SKIP: Record<string, string> = {
   'www.linkedin.com': 'answers bots with 999; opened manually in a browser',
+  'builder.aws.com': 'blocks automated requests; project and winners pages opened manually in a browser',
 };
 
 test('every external link on / and /how-it-works/ resolves (< 400)', async ({ page, request }) => {

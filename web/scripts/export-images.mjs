@@ -1,6 +1,6 @@
 // Export optimised WebP copies of the owner's photos from ../assets (never committed) into public/images.
 import sharp from 'sharp';
-import { mkdirSync, statSync } from 'node:fs';
+import { mkdirSync, statSync, copyFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -17,7 +17,13 @@ const map = {
   'IMG-20260117-WA0016.jpg': 'odc-talk-3',
   'IMG_3145.jpg': 'community-day-2026',
   'IMG-20260727-WA0030.jpg': 'community-day-booth',
+  'Certificate of Recognition as Organiser AWS SCD.png': 'aws-scd-ub-2026-organizer',
+  'Educloud Session with Numfor Precious.jpeg': 'flyer-cicd',
 };
+
+// Certificates published as-is (already a public document).
+mkdirSync(path.resolve(out, '../certificates'), { recursive: true });
+copyFileSync(path.join(src, 'Tiaya Fotseu Josue.pdf'), path.resolve(out, '../certificates/aws-student-builder-challenge-2026.pdf'));
 
 for (const [file, name] of Object.entries(map)) {
   // Rotate once into a buffer so the crop uses the upright dimensions.
