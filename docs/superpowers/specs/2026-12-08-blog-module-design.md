@@ -1,6 +1,6 @@
 # Blog & Articles Module — Design
 
-Date: 8 Dec 2026 · Owner: Tiaya Fotseu Josue · Status: **draft, awaiting owner approval**
+Date: 8 Dec 2026 · Owner: Tiaya Fotseu Josue · Status: **approved by owner 8 Dec 2026**
 Source brief: `docs/superpowers/specs/2026-12-08-blog-module-brief.md` (owner's final text, verbatim), referred to below as **the brief** (§ numbers = brief sections).
 Builds on: `docs/superpowers/specs/2026-11-06-talking-drum-portfolio-design.md` (visual identity, constraints) and the live system (Amplify app `d2edrxdeaouf1j`, CDK stack `TalkingDrumStack`).
 

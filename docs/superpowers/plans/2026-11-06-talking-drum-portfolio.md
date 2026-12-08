@@ -442,3 +442,952 @@ Poll `aws amplify get-job … --query job.summary.status` until `SUCCEED` (≈ 3
 - [ ] **Step 6: Final README update, commit, push** (docs-only change; verify Amplify `SUCCEED` and site unchanged).
 - [ ] **Step 7: Hand-off to owner (by 21:00):** paste-ready post, screenshot folder, GIF, AWS screenshot checklist. Owner publishes under "Your project" with `#student-builders` by **22:00 WAT**, confirms student verification, and keeps the site untouched (fixes only) through 23 Nov.
 - [ ] **Step 8: Whole-branch review** (final reviewer agent) against the spec and the PRD §10 checklist.
+
+---
+
+# Part 2 — Blog & Articles Module (Phases 5–9)
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Add a blog to the portfolio, in the portfolio's own look, as one module. Josue writes, imports, illustrates, autosaves and publishes from `/admin/` without code changes. Readers search, filter, read series, like, comment in threads and share. Subscribers get category-matched browser and email notifications.
+
+**Architecture:** Same Next.js 16 static export on Amplify. Publishing writes to a new DynamoDB table and starts an Amplify rebuild, which fetches `GET /blog/export` and pre-renders `/blog/**` (≈4 min to live). Everything live (counts, likes, comments, accounts, admin, autosave) calls a new HTTP API `blog-api` (Cognito JWT authorizer) backed by Lambdas in a new CDK stack `BlogStack`. Images go to a private S3 bucket behind CloudFront via presigned POST. Notifications go through SQS → a worker → Web Push, and → SES after Phase 9.
+
+**Tech Stack (added to Part 1):**
+- Web: `unified`, `remark-parse`, `remark-gfm`, `remark-rehype`, `rehype-sanitize`, `rehype-slug`, `rehype-autolink-headings`, `rehype-highlight`, `rehype-stringify`, `yaml`, `oidc-client-ts`, `pagefind` (dev).
+- Infra: `@aws-sdk/client-s3`, `@aws-sdk/s3-presigned-post`, `@aws-sdk/client-amplify`, `@aws-sdk/client-sqs`, `@aws-sdk/client-cognito-identity-provider`, `@aws-sdk/client-sesv2`, `@aws-sdk/client-ssm`, `web-push`.
+- AWS: Amazon Cognito (Essentials, managed login, Google IdP), Amazon S3, Amazon CloudFront, Amazon SQS, Amazon SES (Phase 9), AWS Secrets Manager, SSM Parameter Store.
+
+**Spec:** `docs/superpowers/specs/2026-12-08-blog-module-design.md` (approved 8 Dec 2026). **Requirements:** `docs/superpowers/specs/2026-12-08-blog-module-brief.md` (owner's final brief, verbatim). Design §15 maps every brief section to a phase. Executors read the spec section a task cites before starting it.
+
+## Part 2 rules
+
+- Work on local `main`. Commit after each task. **Push to `origin main` only at the end of a phase, after its reviewer approves** (Amplify auto-deploys every push).
+- From Task 16 on, every Amplify build needs `NEXT_PUBLIC_BLOG_API` set on the Amplify app. Set it before the Phase 5 push.
+- Owner actions (design §13) are flagged **OWNER** in the steps. Stop and ask; never fake them.
+- Record every new output in `docs/submission/urls.md`: `BLOG_API_URL`, `MEDIA_CDN`, `MEDIA_BUCKET`, `USER_POOL_ID`, `COGNITO_DOMAIN`, `COGNITO_CLIENT_ID`, `VAPID_PUBLIC_KEY`.
+- Phase 9 is **blocked** until the owner says the domain is bought.
+
+## Global Constraints (Part 2)
+
+- Blog uses the **exact** portfolio palette and fonts: ink `#0B0B0C` background, bone `#F2EDE4` text, copper `#C8743C` / copper-hi `#E8A06A` accents, ash `#8A8580`, signal `#4FD1C5` only for AWS-delivery states; Anton / Inter Tight / JetBrains Mono. No light reading mode, no new palette. Same Nav, Footer, SoundPill, motion (Lenis, `data-reveal`, nav sounds), all off under reduced motion. No 3D on blog pages.
+- No article content in git or source code. Articles live only in DynamoDB; the build reads them from `GET /blog/export`. Fixtures (`web/e2e/fixtures/blog.json`) are used only when `BLOG_FIXTURE=1` or when `AWS_BRANCH` is unset (local), and never ship.
+- On Amplify (`AWS_BRANCH` set) the build **fails** if `GET /blog/export` fails.
+- Every editable article field has a `draft` copy and a `published` copy. Autosave and "Save draft" write only `draft`. Public reads and the export read only `published`.
+- Nothing publishes, and nothing notifies, without an explicit click. Uploading `.md` never publishes.
+- Limits: title ≤ 150 chars; description ≤ 150 words; body ≤ 200 KB; tags ≤ 4, `^[a-z0-9-]{1,30}$`; categories 1–3; comment ≤ 2,000 chars; profile fields ≤ 120 chars; request body ≤ 256 KB (admin) / 8 KB (others); image ≤ 5 MB, JPEG/PNG/WebP/GIF only, SVG rejected.
+- Comments nest at most **3 levels**. A reply to a level-3 comment becomes a level-3 sibling (same `parentId` as the target) whose body starts with `@<Name> `.
+- Autosave: debounce **1500 ms**, max wait **10000 ms**, `localStorage` key `blog.draft.<id>`, `If-Match: <version>` → 409 on conflict.
+- Views: dedupe window **30 min** per visitor per article; readers counted once per visitor per article; visitor id = random UUID in `localStorage` key `blog.visitor`, hashed server-side (salted SHA-256), never stored raw.
+- API errors are `{"error": "<code>"}` with codes `invalid`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `rate_limited`, `internal`. Admin = JWT `cognito:groups` contains `admin`, checked in Lambda.
+- Lambdas: Node 22, arm64, 256 MB (notify: 512 MB, 15 min), log retention 14 days, esbuild via `NodejsFunction`, `makeHandler(deps)` pattern as in `infra/lambda/drum.ts`.
+- Rules shared by web and Lambdas live **once**, in the dependency-free `web/src/lib/blog/rules.ts`; Lambdas import it by relative path (esbuild bundles it).
+- Email features stay hidden/disabled until Phase 9 (`NEXT_PUBLIC_EMAIL_ENABLED` unset; Lambda env `EMAIL_ENABLED=false`).
+- Accessibility: WCAG 2.2 AA; every new route passes axe with zero serious/critical; full keyboard path through the editor, toolbar, comments and dialogs.
+- Lighthouse mobile on `/blog/` and one article: perf ≥ 90, a11y/best-practices/SEO ≥ 95. The home page keeps its Part 1 scores.
+
+## Review Focus (Part 2)
+
+1. **Autosave race:** the owner keeps typing while a save is in flight, or a slow save returns after newer edits. Expected: the newer edits are saved next, the indicator never says "Saved" for text the server doesn't have, and nothing is lost. → Task 19 test `edits made during an in-flight save are sent next and not marked saved early`.
+2. **Authorization bypass:** a signed-in non-admin calls `/admin/*`; a user PATCHes or DELETEs someone else's comment; a preferences token for subscriber A is replayed against B. Expected: 403/404, no write. → Task 14 `non-admin JWT gets 403 on every admin route`, Task 28 `cannot edit or delete another user's comment`, Task 30 `token for one subscriber cannot read or change another`.
+3. **Hostile content:** `<script>`, `onerror=`, `javascript:` links, raw HTML, or hostile YAML front matter (aliases, non-string fields) in an article, an uploaded `.md`, a comment or a profile field. Expected: rendered inert, or ignored. → Task 13 `XSS corpus renders inert`, Task 20 `hostile front matter is ignored safely`, Task 28 `comment renderer drops images, headings and raw HTML`.
+4. **Empty and changing taxonomy/series:** zero published articles; a series whose middle part is unpublished; a category deleted while articles use it. Expected: the build succeeds; prev/next skip unpublished parts; deleting a used category is refused with the count. → Task 16 `build succeeds with zero articles`, Task 24 `series nav skips unpublished parts`, Task 14 `deleting a category in use returns 409 with count`.
+5. **Duplicate or premature notifications:** SQS retries, publish → unpublish → publish again, an update to a live article, a draft-only article. Expected: each subscriber is notified once per article and only after the page is live. → Task 32 `retried message notifies each subscriber once`, `republish does not notify again`, `waits until the page returns 200`.
+
+## File map (Part 2)
+
+```
+infra/
+  bin/app.ts                         + BlogStack
+  lib/blog-stack.ts                  BlogStack (table, media, cognito, api, lambdas, queues, alarms)
+  lib/talking-drum-stack.ts          + export ops-alerts ARN, canary also checks /blog/
+  lambda/blog/http.ts                json(), parseJson(), claims(), isAdmin(), routeKey()
+  lambda/blog/keys.ts                key builders, newId(), hashVisitor()
+  lambda/blog/admin.ts               /admin/* (articles, series, taxonomy, images, build, subscribers)
+  lambda/blog/public.ts              /blog/export, stats, view, likes list, comments list, users/{sub}
+  lambda/blog/user.ts                /me, like, comments write
+  lambda/blog/presignup.ts           Cognito pre-sign-up: link Google + email-code identities
+  lambda/blog/subscribe.ts           /subscribe/*
+  lambda/blog/notify.ts              SQS worker: email + push
+  lambda/blog/email.ts               email templates (Phase 9)
+  lambda/blog/*.test.ts              vitest + aws-sdk-client-mock
+  test/blog-stack.test.ts            CDK assertions
+web/
+  scripts/fetch-blog.mjs             prebuild: export → .blog/blog.json (or fixture)
+  scripts/devto-export.mjs           one-off: dev.to → .md files
+  e2e/fixtures/blog.json             test data only (+ blog-empty.json)
+  e2e/blog-*.spec.ts                 Playwright
+  public/sw.js  public/manifest.webmanifest
+  src/lib/blog/rules.ts              limits, slugify, countWords, readingMinutes, imageUrls, isMediaUrl, piiHits, validateForPublish
+  src/lib/blog/types.ts              shared DTO types
+  src/lib/blog/markdown.ts           renderArticle(), renderComment()
+  src/lib/blog/frontmatter.ts        parseMarkdownFile()
+  src/lib/blog/toolbar.ts            applyFormat(), insertAt()
+  src/lib/blog/autosave.ts           createAutosave()
+  src/lib/blog/comments.ts           buildTree(), replyTarget()
+  src/lib/blog/related.ts            relatedArticles(), seriesNav()
+  src/lib/blog/images.ts             prepareImage(), uploadImage()
+  src/lib/blog/visitor.ts            visitorId()
+  src/lib/blog/data.ts               loadBlog(), getArticle() (build-time fs read)
+  src/lib/blog/api.ts                blogApi() client
+  src/lib/auth.ts                    Cognito PKCE (oidc-client-ts)
+  src/lib/push.ts                    pushSupport(), subscribePush()
+  src/app/blog/page.tsx  blog/[slug]/page.tsx  blog/series/[slug]/page.tsx  blog/category/[slug]/page.tsx
+  src/app/blog/index.json/route.ts  blog/rss.xml/route.ts  sitemap.ts (replaces public/sitemap.xml)
+  src/app/admin/page.tsx  admin/edit/page.tsx  account/page.tsx  subscribe/manage/page.tsx  privacy/page.tsx
+  src/app/blog/article.css           prose + code highlight theme from palette tokens
+  src/components/blog/*              ArticleBody, ArticleCard, BlogIndex, LiveCounts, SeriesBox, EngagementBar,
+                                     ShareMenu, LikeButton, LikersList, ProfileCard, ProfileForm, SignInButton,
+                                     Comments, SubscribeDialog
+  src/components/admin/*             AdminShell, ArticleList, BuildStatus, Editor, Toolbar, TagInput, CategoryPicker,
+                                     SeriesPicker, PublishBar, SaveIndicator, ConflictDialog, RestorePrompt,
+                                     MarkdownUpload, SeriesManager, TaxonomyManager, SubscriberList
+```
+
+---
+
+## Phase 5 — Publishing pipeline
+
+### Task 12: BlogStack foundation (table, media, Cognito, API)
+
+**Spec:** design §5, §6, §7 (header), §10 (S3, secrets).
+
+**Files:**
+- Create: `infra/lib/blog-stack.ts`, `infra/lambda/blog/http.ts`, `infra/lambda/blog/keys.ts`, `infra/lambda/blog/http.test.ts`, `infra/test/blog-stack.test.ts`
+- Modify: `infra/bin/app.ts`, `infra/lib/talking-drum-stack.ts` (add `CfnOutput OpsAlertsArn` with `exportName: 'OpsAlertsArn'`), `infra/package.json`, `docs/submission/urls.md`
+
+**Interfaces:**
+- Produces `BlogStack` (context: `siteUrl`, optional `googleClientId`, `amplifyAppId` default `d2edrxdeaouf1j`). Public fields: `table: ddb.Table`, `api: apigw.HttpApi`, `authorizer: HttpJwtAuthorizer`, `mediaBucket: s3.Bucket`, `mediaCdn: cloudfront.Distribution`, `userPool: cognito.UserPool`, `client: cognito.UserPoolClient`. Helper method `addRoutes(fn: lambda.IFunction, routes: { method: apigw.HttpMethod; path: string; auth: boolean }[]): void`, used by later tasks.
+- Outputs: `BlogApiUrl`, `MediaCdnDomain`, `MediaBucketName`, `UserPoolId`, `UserPoolClientId`, `CognitoDomain`.
+- `http.ts`:
+  - `json(status: number, body: unknown, headers?: Record<string,string>): APIGatewayProxyResultV2`
+  - `parseJson<T>(event, maxBytes: number): T | null`
+  - `claims(event): { sub: string; email?: string; name?: string; groups: string[] } | null` (reads `event.requestContext.authorizer.jwt.claims`; `cognito:groups` may be the string `"[admin]"` or an array)
+  - `isAdmin(c): boolean`
+  - `routeKey(event): string` (`event.routeKey`, e.g. `"PUT /admin/articles/{id}"`)
+- `keys.ts`:
+  - `newId(): string` (26 chars, time-sortable)
+  - `art(id)`, `slugKey(slug)`, `seriesKey(id)`, `userKey(sub)`, `subKey(id)`
+  - `hashVisitor(id: string, salt: string): string` (hex SHA-256)
+
+- [ ] **Step 1: Failing tests.** `blog-stack.test.ts` (context `{ siteUrl: 'https://example.com', googleClientId: 'g-id' }`):
+  - `table is on-demand with PITR, TTL 'ttl', GSI1 and GSI2`: `BillingMode: 'PAY_PER_REQUEST'`, `PointInTimeRecoverySpecification.PointInTimeRecoveryEnabled: true`, `TimeToLiveSpecification.AttributeName: 'ttl'`, GSIs named `GSI1`, `GSI2`.
+  - `media bucket blocks public access and is reachable only through CloudFront OAC`: `PublicAccessBlockConfiguration` all true; one `AWS::CloudFront::OriginAccessControl`; bucket CORS allows `POST` from `https://example.com` and `http://localhost:3000`.
+  - `user pool is Essentials with an admin group and a Google IdP`: `UserPoolTier: 'ESSENTIALS'`; `AWS::Cognito::UserPoolGroup` `GroupName: 'admin'`; `AWS::Cognito::UserPoolIdentityProvider` `ProviderName: 'Google'`, `AuthorizeScopes: 'openid email profile'`; client `AllowedOAuthFlows: ['code']`, `GenerateSecret: false`, `CallbackURLs` include `https://example.com/account/` and `http://localhost:3000/account/`.
+  - `api CORS allows if-match and exposes etag`: `AllowHeaders` contains `if-match`, `authorization`, `content-type`; `ExposeHeaders: ['etag']`.
+  - `no Google IdP when googleClientId is absent` (a second stack without it).
+  - `http.test.ts`: `claims reads groups from string or array`; `parseJson rejects bodies over maxBytes and non-JSON`; `isAdmin false without admin group`.
+- [ ] **Step 2:** `cd infra && npm test` → FAIL.
+- [ ] **Step 3: Implement.**
+  - Cognito: `featurePlan: ESSENTIALS`; domain prefix `josue-blog-<last 4 of account>` with `managedLoginVersion: NEWER_MANAGED_LOGIN`; `CfnManagedLoginBranding` in the palette (ink background, copper buttons, bone text).
+  - Google IdP only when `googleClientId` is in context. Its secret is `SecretValue.secretsManager('blog/google-client-secret')`; attribute mapping email, name (`fullname`), picture.
+  - App client: `supportedIdentityProviders` = Google only (COGNITO is added in Task 29); refresh-token rotation on; scopes openid/email/profile.
+  - Table and bucket `RETAIN`; bucket SSE-S3. CloudFront: HTTPS only, caching optimised.
+  - `HttpJwtAuthorizer`: issuer `https://cognito-idp.us-east-1.amazonaws.com/<poolId>`, audience `[clientId]`.
+  - Stage throttling 10/50.
+  - `bin/app.ts` adds `new BlogStack(app, 'BlogStack', { env })`.
+- [ ] **Step 4:** `npm test` → PASS; `npx cdk synth -c siteUrl=$SITE_URL -c opsEmail=… -c budgetEmail=…` succeeds.
+- [ ] **Step 5:** Deploy both stacks (no Google yet); record the outputs in `urls.md`.
+- [ ] **Step 6: OWNER — Google OAuth client.** Give the owner:
+  - the authorised redirect URI `https://<CognitoDomain>/oauth2/idpresponse`;
+  - the JavaScript origins `$SITE_URL` and `http://localhost:3000`.
+
+  The owner creates a "Web application" OAuth client and the consent screen (app name "Josue — Blog", privacy URL `$SITE_URL/privacy/`, scopes openid/email/profile) and sends the **client ID only**. The owner runs `aws secretsmanager create-secret --name blog/google-client-secret --secret-string '<secret>'` themselves. Then redeploy with `-c googleClientId=<id>`.
+- [ ] **Step 7:** Check the managed login URL `https://<CognitoDomain>/login?client_id=<id>&response_type=code&redirect_uri=http://localhost:3000/account/`: it shows "Continue with Google" in the portfolio colours. Commit `feat(infra): BlogStack — table, media CDN, Cognito with Google, blog API`.
+
+### Task 13: Shared rules, types and the Markdown pipeline
+
+**Spec:** design §8.5, §10 (input limits), §2.3 (PII warning).
+
+**Files:**
+- Create: `web/src/lib/blog/{rules,rules.test,types,markdown,markdown.test}.ts`, `web/src/components/blog/ArticleBody.tsx`, `web/src/app/blog/article.css`
+- Modify: `web/package.json`
+
+**Interfaces:**
+- `rules.ts` (no runtime imports; type-only import of `ArticleFields` from `types.ts`):
+  - `LIMITS = { titleChars: 150, descriptionWords: 150, bodyBytes: 200_000, tags: 4, categoriesMin: 1, categoriesMax: 3, commentChars: 2000, profileChars: 120, imageBytes: 5_000_000, commentDepth: 3 } as const`
+  - `TAG_RE = /^[a-z0-9-]{1,30}$/`
+  - `slugify(title: string): string` (lowercase ASCII, hyphens, ≤ 80 chars)
+  - `countWords(s: string): number`
+  - `readingMinutes(md: string): number` (words ÷ 230, min 1)
+  - `imageUrls(md: string): string[]` (in order)
+  - `isMediaUrl(url: string, mediaHost: string): boolean`
+  - `piiHits(text: string): string[]` (same generic patterns as `scripts/check-pii.mjs`)
+  - `validateForPublish(f: ArticleFields, mediaHost: string): { ok: true } | { ok: false; errors: string[] }`
+- `types.ts`:
+  - `ArticleFields { title: string; description: string; body: string; coverImage?: string; categories: string[]; tags: string[]; seriesId?: string; seriesPosition?: number }`
+  - `Stats { views: number; readers: number; likes: number; comments: number }`
+  - `AdminArticle { id; slug; status: 'draft'|'published'|'unlisted'; version: number; draft: ArticleFields & { savedAt: string }; published?: ArticleFields & { readingMinutes: number }; publishedAt?; originallyPublishedAt?; updatedAt; stats?: Stats; hasUnpublishedChanges: boolean }`
+  - `PublicArticle { id; slug; title; description; body; coverImage?; categories: string[]; tags: string[]; series?: { id; slug; name; position: number }; date: string /* originallyPublishedAt ?? publishedAt */; updatedAt?: string; readingMinutes: number }`
+  - `Series { id; slug; name; description? }`
+  - `Category { slug; name; order: number }`
+  - `Tag { slug; name; count: number }`
+  - `BlogExport { articles: PublicArticle[]; series: Series[]; categories: Category[]; tags: Tag[] }`
+  - `Profile { sub; name; picture?; headline?; profession?; role?; country?; city?; email? /* only if public */ }`
+  - `CommentDTO { id; parentId?; rootId; depth: 1|2|3; body; author: Profile | null; createdAt; updatedAt?; deleted?: boolean }`
+- `markdown.ts`: `renderArticle(md: string): string` and `renderComment(md: string): string`. `ArticleBody({ html }: { html: string })` renders inside the `.article` prose wrapper.
+
+- [ ] **Step 1: Failing tests.**
+  - `rules.test.ts`:
+    - `slugify('Hello, AWS CDK!') === 'hello-aws-cdk'`.
+    - `readingMinutes('word '.repeat(460)) === 2`.
+    - `imageUrls` returns body images in order.
+    - `validateForPublish` lists every problem for: a 151-word description, 0 categories, 5 tags, the tag `Bad Tag`, an image not on `media.example.net`.
+    - `piiHits('call 677123456')` is non-empty.
+  - `markdown.test.ts`:
+    - `**Amazon Web Services**` → `<strong>Amazon Web Services</strong>`.
+    - GFM table → `<table>`.
+    - `~~x~~` → `<del>`.
+    - `==x==` → `<mark>x</mark>`.
+    - A ```` ```ts ```` block → `class="hljs language-ts"` with `hljs-keyword` spans.
+    - `## Hi` → `id="hi"`.
+    - An external link gets `rel="noopener noreferrer"` and `target="_blank"`.
+    - `XSS corpus renders inert`: `<script>alert(1)</script>`, `<img src=x onerror=alert(1)>`, `[x](javascript:alert(1))`, `![x](javascript:alert(1))`, `<iframe src=//evil>`, `[x](data:text/html,…)` → output contains none of `<script`, `onerror`, `javascript:`, `<iframe`, `data:text/html`.
+    - `comment renderer drops images, headings and raw HTML` (rendered as text); comment links get `rel="nofollow ugc noopener"`.
+- [ ] **Step 2:** `npm test` → FAIL.
+- [ ] **Step 3: Implement.**
+  - `renderArticle` pipeline: remark-parse → remark-gfm → `==mark==` plugin → remark-rehype (`allowDangerousHtml: false`) → rehype-sanitize (GitHub schema + `mark`, `className` on `code`/`span`, `img.src` protocol `https` only) → rehype-slug → rehype-autolink-headings (`behavior: 'wrap'`) → rehype-highlight → link-rel plugin → rehype-stringify.
+  - `renderComment` uses a stricter schema allowing only `p, strong, em, code, pre, a, br, ul, ol, li, blockquote`.
+  - `article.css`: prose and highlight theme using palette tokens only; code blocks on `#141416`.
+- [ ] **Step 4:** `npm test` → PASS. Commit `feat(blog): shared rules, types, sanitised markdown pipeline`.
+
+### Task 14: Admin API — articles, drafts, publishing, series, taxonomy
+
+**Spec:** design §5.1, §6 (Article, Slug lock, Series, Category, Tag), §7 (admin routes).
+
+**Files:**
+- Create: `infra/lambda/blog/admin.ts`, `admin.test.ts`
+- Modify: `infra/lib/blog-stack.ts`:
+  - blog-admin function and routes;
+  - IAM: table read/write, plus `amplify:StartJob` and `amplify:ListJobs` on `arn:aws:amplify:us-east-1:<acct>:apps/<appId>/branches/main/jobs/*`;
+  - env `TABLE_NAME, APP_ID, BRANCH=main, MEDIA_HOST`.
+- Modify: `infra/test/blog-stack.test.ts`
+
+**Interfaces:**
+- Consumes: `http.ts`, `keys.ts`, `../../../web/src/lib/blog/rules`, `types.ts`.
+- `makeAdminHandler(deps: { ddb: DynamoDBDocumentClient; amplify: AmplifyClient; tableName: string; appId: string; branch: string; mediaHost: string; enqueue?: (articleId: string) => Promise<void>; now?: () => number })`
+- Routes:
+  - `GET /admin/articles?status=` → `{ items: AdminArticle[] }`.
+  - `POST /admin/articles` `{ fields?: Partial<ArticleFields>; originallyPublishedAt?: string }` → 201 `AdminArticle` (version 1, status `draft`).
+  - `GET /admin/articles/{id}` → `AdminArticle` + header `etag: "<version>"`.
+  - `PUT /admin/articles/{id}`, with `If-Match` and body `{ fields: ArticleFields; originallyPublishedAt?: string | null }` → `{ version, savedAt }`.
+    - Different version → 409 `{ error: 'conflict', current: AdminArticle }`.
+    - Missing `If-Match` → 428.
+  - `DELETE /admin/articles/{id}` → 204 only if never published, else 409.
+  - `POST /admin/articles/{id}/publish` `{ notify: boolean }` → `{ status: 'published', slug, jobId }`. Also used for "Update published article".
+  - `POST /admin/articles/{id}/unpublish` → `{ status: 'unlisted', jobId }`.
+  - `GET /admin/build` → `{ status: 'PENDING'|'RUNNING'|'SUCCEED'|'FAILED'|'NONE', jobId?, startedAt? }`.
+  - Series: `GET/POST /admin/series`, `PUT/DELETE /admin/series/{id}`, `PUT /admin/series/{id}/order` `{ articleIds: string[] }`.
+  - Taxonomy: `GET/POST /admin/categories`, `PUT/DELETE /admin/categories/{slug}`, `GET /admin/tags`, `DELETE /admin/tags/{slug}`.
+- Publish semantics:
+  1. Run `validateForPublish`; on failure return 400 `{ error: 'invalid', errors }`.
+  2. First publish: slug = `slugify(title)`, locked via a `SLUG#` conditional put; on collision try `-2`, `-3`, ….
+  3. One `TransactWriteItems`: `draft` → `published`, set `status`, `publishedAt` (first time), `updatedAt`, GSI1/GSI2 keys, and tag counts.
+  4. `StartJobCommand({ appId, branchName: branch, jobType: 'RELEASE' })`.
+  5. If `notify && !notifiedAt && deps.enqueue`, call `enqueue(id)`.
+- Category seeds, created on the first `GET /admin/categories` when none exist (slug → name):
+  - `cloud-computing` → Cloud Computing
+  - `devops` → DevOps
+  - `networking` → Networking
+  - `ai` → Artificial Intelligence (AI)
+  - `containers` → Containers
+  - `cybersecurity` → Cybersecurity
+  - `software-development` → Software Development
+
+- [ ] **Step 1: Failing tests** (`aws-sdk-client-mock`):
+  - `non-admin JWT gets 403 on every admin route` (loop over every route key with `groups: []`; zero DynamoDB calls).
+  - `missing JWT gets 401`.
+  - `create returns a draft with version 1 and no published copy`.
+  - `save with stale If-Match returns 409 with current and does not write`.
+  - `save never touches published or status` (the UpdateExpression sets only `draft`, `version`, `updatedAt`, `originallyPublishedAt`).
+  - `publish copies draft to published, locks slug, starts an Amplify RELEASE job`.
+  - `publish with an invalid draft returns 400 with every error and starts no job`.
+  - `slug collision gets -2`.
+  - `second publish keeps the slug and publishedAt`.
+  - `unpublish sets unlisted, removes GSI2 keys, starts a job`.
+  - `delete is refused for an article that was ever published`.
+  - `deleting a category in use returns 409 with count` (`{ error: 'conflict', inUse: 2 }`).
+  - `series reorder renumbers positions in one transaction`.
+  - `body over 256 KB is rejected before any DB call`.
+- [ ] **Step 2:** FAIL → implement → `npm test` PASS. Stack test `blog-admin amplify permissions are scoped to the app branch` → PASS.
+- [ ] **Step 3:** Deploy; a non-admin token on `GET $BLOG_API_URL/admin/articles` → 403. Commit `feat(blog-api): admin articles, drafts, publish/unpublish, series, taxonomy`.
+
+### Task 15: Images — presigned upload and "Copy to my storage"
+
+**Spec:** design §7 (`/admin/images/*`), §8.4 (Images), §10 (S3, CSP).
+
+**Files:**
+- Modify: `infra/lambda/blog/admin.ts`, `admin.test.ts`, `infra/lib/blog-stack.ts` (blog-admin `s3:PutObject` on `articles/*` only), `customHttp.yml`
+- Create: `web/src/lib/blog/images.ts`, `images.test.ts`
+
+**Interfaces:**
+- `POST /admin/images/upload-url` `{ articleId, contentType, bytes }` → `{ url, fields, publicUrl, key }`:
+  - key `articles/<articleId>/<newId()>.<ext>`;
+  - conditions `content-length-range` 1–5,000,000 and `eq $Content-Type`;
+  - expires in 300 s;
+  - writes an `IMG#<key>` item.
+- `POST /admin/images/import` `{ articleId, url }` → `{ publicUrl, key }`: https only, 5 s timeout, at most 3 redirects, body capped at 5 MB, `content-type` must be `image/jpeg|png|webp|gif`.
+- Web `images.ts`:
+  - `prepareImage(file: File): Promise<{ blob: Blob; contentType: string; width: number; height: number }>`: rejects SVG and unknown types; GIF unchanged; others resized to max width 1600 and encoded as WebP 0.85.
+  - `uploadImage(articleId: string, file: File): Promise<{ publicUrl: string; alt: string }>` (alt = file name without extension).
+
+- [ ] **Step 1: Failing tests.**
+  - `upload-url rejects image/svg+xml and bytes > 5 MB`.
+  - `upload-url key is server-generated under the article prefix` (a client-supplied `key` is ignored).
+  - `import rejects http:, non-image content-type, and bodies over 5 MB without writing to S3`.
+  - `import stores the image and returns a media CDN URL`.
+  - Web: `prepareImage rejects svg`; `gif is passed through unchanged`.
+- [ ] **Step 2:** FAIL → implement → PASS.
+- [ ] **Step 3: CSP** (`customHttp.yml`), values from `urls.md`:
+  - `connect-src` + the blog API host, `https://<MediaBucketName>.s3.us-east-1.amazonaws.com`, `https://<MediaCdnDomain>`, `https://<CognitoDomain>`;
+  - `img-src` + `https://<MediaCdnDomain>`, `https://lh3.googleusercontent.com`;
+  - `form-action` + `https://<CognitoDomain>`;
+  - `script-src` + `'wasm-unsafe-eval'`;
+  - add `worker-src 'self'`;
+  - new pattern `admin/**` with header `X-Robots-Tag: noindex`.
+
+  Commit `feat(blog): S3 image upload and import`.
+
+### Task 16: Build integration and the first public pages
+
+**Spec:** design §5.1 (steps 2, 5, 6), §8.1, §8.2, §8.3, §10 (PII guard).
+
+**Files:**
+- Create: `infra/lambda/blog/public.ts`, `public.test.ts`, `web/scripts/fetch-blog.mjs`, `web/e2e/fixtures/blog.json` (3 articles: one standalone, two parts of one series; 2 categories), `web/e2e/fixtures/blog-empty.json`, `web/src/lib/blog/data.ts`, `web/src/app/blog/page.tsx`, `web/src/app/blog/[slug]/page.tsx`, `web/src/components/blog/ArticleCard.tsx`, `web/e2e/blog-pages.spec.ts`
+- Modify: `infra/lib/blog-stack.ts` (blog-public function; `GET /blog/export`, `GET /blog/articles/{slug}/stats`), `web/package.json` (`"prebuild": "node scripts/fetch-blog.mjs"`), `web/scripts/build-e2e.mjs` (set `BLOG_FIXTURE=1`), `web/scripts/check-pii.mjs` (skip `out/blog`, `out/pagefind`), `.gitignore` (`web/.blog/`, `devto-export/`), `web/src/components/Nav.tsx` (off the home page, section links become `/#about` etc.)
+
+**Interfaces:**
+- `makePublicHandler(deps: { ddb; tableName; salt: string; now? })`:
+  - `GET /blog/export` → `BlogExport` (`published` copies only; strongly-consistent base reads; header `cache-control: no-store`).
+  - `GET /blog/articles/{slug}/stats` → `Stats`, or 404 when the article isn't published.
+- `fetch-blog.mjs`:
+  - If `BLOG_FIXTURE=1` or `AWS_BRANCH` is unset → copy `BLOG_FIXTURE_FILE ?? e2e/fixtures/blog.json`.
+  - Else fetch `${NEXT_PUBLIC_BLOG_API}/blog/export` (20 s timeout) and exit 1 on any failure.
+  - Output: `web/.blog/blog.json`.
+- `data.ts` (server-only): `loadBlog(): BlogExport`; `getArticle(slug: string): PublicArticle | undefined`; `EMPTY_SLUG = '__empty__'`.
+- `[slug]/page.tsx`:
+  - `generateStaticParams()` returns the published slugs, or `[{ slug: EMPTY_SLUG }]` when there are none; that page says "Nothing here yet" with `robots: { index: false }`.
+  - `generateMetadata`: title, description, canonical `/blog/<slug>/`, OG image = coverImage ?? `/og.png`.
+  - Content: title, description, author chip, date, reading time, categories, tags, `ArticleBody`, and a client island calling `…/stats` that overlays "This article is no longer available" on 404.
+
+- [ ] **Step 1: Failing tests.**
+  - `public.test.ts`:
+    - `export returns only published copies` (a draft-only article and a live article's draft edits are absent).
+    - `export includes series position and date prefers originallyPublishedAt`.
+    - `stats 404 for unlisted`.
+  - `blog-pages.spec.ts`:
+    - `/blog/ lists 3 fixture articles`.
+    - `article page renders markdown and code highlighting`.
+    - `blog pages use the portfolio palette`: `body` computed background `rgb(11, 11, 12)` and color `rgb(242, 237, 228)` on `/blog/` and an article, equal to `/`.
+    - `nav section links on /blog/ go to /#about`.
+    - `unpublished overlay appears when stats returns 404`.
+  - Shell checks:
+    - `AWS_BRANCH=main NEXT_PUBLIC_BLOG_API=http://127.0.0.1:9 node scripts/fetch-blog.mjs` exits 1.
+    - `build succeeds with zero articles`: `BLOG_FIXTURE=1 BLOG_FIXTURE_FILE=e2e/fixtures/blog-empty.json npm run build` exits 0, and `out/blog/__empty__/index.html` contains `noindex`.
+- [ ] **Step 2:** FAIL → implement → PASS (`npm run build:e2e && npm run e2e`; the whole existing suite stays green).
+- [ ] **Step 3:** Deploy; set the Amplify env vars `NEXT_PUBLIC_BLOG_API`, `NEXT_PUBLIC_MEDIA_CDN`, `NEXT_PUBLIC_COGNITO_DOMAIN`, `NEXT_PUBLIC_COGNITO_CLIENT_ID`. `update-app --environment-variables` replaces the whole map, so include `AMPLIFY_MONOREPO_APP_ROOT` and `NEXT_PUBLIC_DRUM_API`. Commit `feat(blog): build-time export, /blog/ and article pages`.
+
+### Task 17: Sign-in and the admin shell
+
+**Spec:** design §8.1 (`/admin/`, `/account/`), §8.6 (first bullet), §10 (authZ).
+
+**Files:**
+- Create: `web/src/lib/auth.ts`, `auth.test.ts`, `web/src/lib/blog/api.ts`, `api.test.ts`, `web/src/app/admin/page.tsx`, `web/src/app/account/page.tsx`, `web/src/components/admin/{AdminShell,ArticleList,BuildStatus}.tsx`, `web/e2e/blog-admin.spec.ts`
+- Modify: `web/package.json` (`oidc-client-ts`), `web/public/robots.txt` (`Disallow: /admin/`, `Disallow: /account/`)
+
+**Interfaces:**
+- `auth.ts`:
+  - `signIn(returnTo?: string): Promise<void>`
+  - `signOut(): Promise<void>`
+  - `handleCallback(): Promise<string>` (returns `returnTo`)
+  - `getAccessToken(): Promise<string | null>` (silent refresh)
+  - `currentUser(): Promise<{ sub: string; email?: string; name?: string; picture?: string; groups: string[] } | null>`
+  - `onAuthChange(cb: () => void): () => void`
+  - Config: `NEXT_PUBLIC_COGNITO_DOMAIN`, `NEXT_PUBLIC_COGNITO_CLIENT_ID`; redirect `${origin}/account/`.
+- `api.ts`: `blogApi<T>(path: string, init?: RequestInit & { auth?: boolean; ifMatch?: number; timeoutMs?: number }): Promise<{ ok: true; data: T; etag?: string } | { ok: false; status: number; error: string; body?: unknown }>`. Never throws; a network error → `{ ok: false, status: 0, error: 'network' }`.
+- `AdminShell`: sidebar from a `SECTIONS` array (Articles · Series · Categories & tags · Subscribers, the last disabled until Task 33), so later modules append entries. Non-admin → "Not authorised" + sign out. Signed out → "Sign in with Google".
+- `ArticleList`:
+  - tabs *Drafts / Published / Unpublished*;
+  - badge "Published · unpublished changes";
+  - columns title · category · series/part · date · views · readers · likes · comments;
+  - buttons "New article" and "Upload Markdown";
+  - `BuildStatus` polls `GET /admin/build` every 10 s while `PENDING|RUNNING`.
+
+- [ ] **Step 1: Failing tests.**
+  - `api.test.ts`: `returns ok:false status 0 on network error`; `sends If-Match when ifMatch is set`; `adds Authorization when auth is true and a token exists`.
+  - `auth.test.ts`: `currentUser parses cognito:groups from the access token`.
+  - `blog-admin.spec.ts` (fake session via `addInitScript` + mocked API):
+    - `non-admin sees Not authorised and no admin data is requested`.
+    - `admin sees drafts and published tabs with badges`.
+    - `build status shows Building then Live`.
+- [ ] **Step 2:** FAIL → implement → PASS.
+- [ ] **Step 3: OWNER** signs in once (live after the Phase 5 push, or on `localhost:3000`). The agent then runs `aws cognito-idp admin-add-user-to-group --user-pool-id $USER_POOL_ID --username <Google_… from list-users> --group-name admin`. Commit `feat(admin): Cognito sign-in, admin shell, article list`.
+
+### Task 18: The editor — fields, toolbar, preview, images, tags, series, actions
+
+**Spec:** design §8.4 (all bullets except Upload `.md` and Automatic draft saving), brief §5.1, §5.2, §5.4–§5.6, §5.8.
+
+**Files:**
+- Create: `web/src/lib/blog/toolbar.ts`, `toolbar.test.ts`, `web/src/app/admin/edit/page.tsx`, `web/src/components/admin/{Editor,Toolbar,TagInput,CategoryPicker,SeriesPicker,PublishBar,SeriesManager,TaxonomyManager}.tsx`, `web/e2e/blog-editor.spec.ts`
+
+**Interfaces:**
+- `toolbar.ts`:
+  - `type Format = 'h1'|'h2'|'h3'|'bold'|'italic'|'strike'|'highlight'|'ol'|'ul'|'quote'|'link'|'code'|'codeblock'|'table'|'divider'`
+  - `applyFormat(text: string, selStart: number, selEnd: number, f: Format, opts?: { url?: string; lang?: string }): { text: string; selStart: number; selEnd: number }`
+  - `insertAt(text: string, pos: number, snippet: string): { text: string; selStart: number; selEnd: number }`
+  - Pure functions. The component applies the result with `setRangeText` (or `execCommand('insertText')`) so the browser's undo works.
+- `Editor({ id }: { id: string })`:
+  - Owns the `ArticleFields` state.
+  - Renders: Write|Preview tabs, cover, title (counter /150), description (word counter /150), Toolbar, `<textarea aria-label="Article body">`, TagInput, CategoryPicker, SeriesPicker, "Originally published" date, PublishBar.
+  - Shortcuts: Ctrl/⌘+B, I, K, Shift+K.
+  - Preview = `<ArticleBody html={renderArticle(body)} />`; images not on the media CDN render as a "Copy to my storage" placeholder.
+  - Images from the toolbar, paste or drop → `uploadImage`. While uploading, `![Uploading <name>…]()` sits at the cursor; it is replaced by `![<alt>](<publicUrl>)`, or removed with a toast on failure.
+- `PublishBar`:
+  - Save draft.
+  - Publish: dialog with a slug preview and a "Notify subscribers" checkbox (checked by default on first publish unless an originally-published date is set).
+  - Update published article: only when `status==='published' && hasUnpublishedChanges`.
+  - Unpublish.
+  - Delete: never-published articles only.
+
+  `validateForPublish` errors are listed inline before any API call; PII hits are an overridable warning.
+
+- [ ] **Step 1: Failing tests.**
+  - `toolbar.test.ts`:
+    - `bold wraps selection` (`'a b c'`, sel 2–3 → `'a **b** c'`, selection stays on `b`).
+    - `bold with empty selection inserts **text** and selects "text"`.
+    - `h2 prefixes the current line and replaces an existing heading level`.
+    - `ul prefixes every selected line`.
+    - `codeblock wraps with fences and the language`.
+    - `table inserts a 3x3 GFM table`.
+    - `link wraps selection as [sel](url)`.
+    - `highlight wraps with ==`.
+  - `blog-editor.spec.ts`:
+    - `typing markdown and using the toolbar mix` (type `Hello`, select it, Ctrl+B, type ` world` → body `**Hello** world`).
+    - `preview shows bold, table and highlighted code`.
+    - `image upload inserts at the cursor and appears in preview` (mock `upload-url` + S3 POST 204).
+    - `failed image upload removes the placeholder and shows an error`.
+    - `tags: pick existing, create new, max 4, remove`.
+    - `series: create a new series by name, then a second article picks it`.
+    - `publish blocked with errors listed when description > 150 words`.
+    - `publish → unpublish → update flow calls the right endpoints and badges change`.
+    - `editor keyboard path passes axe`.
+- [ ] **Step 2:** FAIL → implement → PASS. Commit `feat(admin): article editor with toolbar, live preview, images, tags, series, publishing`.
+
+### Task 19: Automatic draft saving, offline recovery, conflicts
+
+**Spec:** design §8.4 (Automatic draft saving), brief §5.7.
+
+**Files:**
+- Create: `web/src/lib/blog/autosave.ts`, `autosave.test.ts`, `web/src/components/admin/{SaveIndicator,ConflictDialog,RestorePrompt}.tsx`, `web/e2e/blog-autosave.spec.ts`
+- Modify: `web/src/components/admin/Editor.tsx`
+
+**Interfaces:**
+- `type SaveStatus = 'saved'|'dirty'|'saving'|'offline'|'error'|'conflict'`
+- `createAutosave(o: { key: string; version: number; save: (f: ArticleFields, version: number) => Promise<{ ok: true; version: number; savedAt: string } | { ok: false; status: number; current?: AdminArticle }>; storage?: Pick<Storage,'getItem'|'setItem'|'removeItem'>; isOnline?: () => boolean; debounceMs?: number; maxWaitMs?: number; now?: () => number })` returns:
+  - `change(f: ArticleFields): void`
+  - `flush(): Promise<void>`
+  - `status(): SaveStatus`
+  - `onStatus(cb: (s: SaveStatus, info?: { savedAt?: string; current?: AdminArticle }) => void): () => void`
+  - `resolveConflict(choice: 'mine'|'theirs'): Promise<void>`
+  - `pendingLocal(): { fields: ArticleFields; at: number } | null`
+  - `dispose(): void`
+- Storage writes are wrapped in try/catch (same rule as `lib/storage.ts`). Retry backoff 2 s, 4 s, 8 s, capped at 30 s. The window `online` event triggers `flush()`.
+
+- [ ] **Step 1: Failing tests** (fake timers):
+  - `saves 1500 ms after the last change, once`.
+  - `continuous typing still saves every 10 s`.
+  - `every change is written to storage immediately`.
+  - `edits made during an in-flight save are sent next and not marked saved early`.
+  - `network failure → offline, retries with backoff, online event flushes immediately`.
+  - `409 → conflict with current; 'mine' re-saves with current.version; 'theirs' drops local and clears storage`.
+  - `storage that throws does not stop server saves`.
+  - `successful save clears the stored copy only if nothing changed since`.
+- [ ] **Step 2:** FAIL → implement → PASS.
+- [ ] **Step 3: Wire into the Editor.**
+  - The first keystroke on a new article creates it (`POST`) and replaces the URL with `?id=`.
+  - `beforeunload` prompts while status is not `saved`.
+  - `RestorePrompt` shows when `pendingLocal()` is newer than the server's `savedAt` and different.
+  - `SaveIndicator` (`aria-live="polite"`) texts: `Saving…`, `Saved HH:MM ✓`, `Offline — saved on this device`, `Save failed — retrying`, `Changed elsewhere`.
+  - `ConflictDialog` buttons: `Keep mine (overwrite)`, `Load the newer version`, `Compare side by side`.
+- [ ] **Step 4: e2e** (all PASS):
+  - `typing autosaves without clicking save`.
+  - `reload mid-edit offers restore and recovers text` (PUT aborted via `page.route`).
+  - `offline then online syncs` (`context.setOffline`).
+  - `second tab save causes the conflict dialog in the first`.
+
+  Commit `feat(admin): automatic draft saving with offline recovery and conflict handling`.
+
+### Task 20: Markdown upload and the dev.to export helper
+
+**Spec:** design §8.4 (Upload `.md`, dev.to export helper), brief §5.3.
+
+**Files:**
+- Create: `web/src/lib/blog/frontmatter.ts`, `frontmatter.test.ts`, `web/src/components/admin/MarkdownUpload.tsx`, `web/scripts/devto-export.mjs`, `web/scripts/devto-export.test.mjs` (`node --test`), `web/e2e/blog-upload.spec.ts`
+
+**Interfaces:**
+- `parseMarkdownFile(text: string): { fields: Partial<ArticleFields> & { seriesName?: string }; originallyPublishedAt?: string; warnings: string[]; webImages: string[]; localImages: string[] }`:
+  - Front matter = the leading `---` block, parsed with `yaml` (`maxAliasCount: 0`; non-string values ignored).
+  - Keys used: `title, description, tags` (list or comma string), `categories, cover_image, series, date`. All other keys, including `published`, are ignored.
+  - No title → the first `# ` line becomes the title and is removed.
+  - `{% … %}` → a warning, replaced by `[<url>](<url>)` when a URL is present.
+- `MarkdownUpload`: several `.md` files at once (≤ 1 MB each). Each file → `POST /admin/articles` with the parsed fields; tags and series are matched by name, or created on save. Then the first draft opens.
+- Editor banners:
+  - "N images are hosted elsewhere — Copy to my storage" (calls `/admin/images/import` per URL and rewrites the body);
+  - "Upload this image" picker per local path.
+- `devto-export.mjs <username> [outDir=devto-export]`:
+  - Pages through `https://dev.to/api/articles?username=<u>&page=N&per_page=100`, fetches `https://dev.to/api/articles/<id>` for `body_markdown`, and writes `<outDir>/<slug>.md`.
+  - Front matter: `title, description, tags` (from `tag_list`), `cover_image, series` (if present), `date` (`published_at`).
+  - 1 request/second; retries 3× on 429.
+  - Exports `toMarkdownFile(article): string`.
+
+- [ ] **Step 1: Failing tests.**
+  - `frontmatter.test.ts`:
+    - `front matter fills title, description, tags, series, cover, date`.
+    - `no front matter → first H1 is the title and removed`.
+    - `no description → empty description`.
+    - `published: true is ignored`.
+    - `hostile front matter is ignored safely` (alias bomb, `title: [1,2]`, `__proto__` key → no throw, H1 fallback, no prototype pollution).
+    - `web and local images are listed`.
+    - `liquid tags produce warnings and become links`.
+  - `devto-export.test.mjs`: `toMarkdownFile maps dev.to JSON to front matter and body`.
+  - `blog-upload.spec.ts`:
+    - `uploading a .md creates a draft and does not publish` (no `/publish` call).
+    - `copy to my storage rewrites remote image URLs`.
+    - `upload, edit, then publish works like a written article`.
+- [ ] **Step 2:** FAIL → implement → PASS. Commit `feat(admin): markdown upload and dev.to export helper`.
+
+### Task 21: Phase 5 live verification and gate
+
+- [ ] **Step 1:** Run `cd infra && npm test`, then `cd web && npm test && npm run build:e2e && npm run e2e && npm run e2e:reduced && npm run pii` → all PASS.
+- [ ] **Step 2:** Push `main`; wait for Amplify `SUCCEED`. **OWNER** signs in at `/admin/` (Task 17 Step 3 if not done yet).
+- [ ] **Step 3: Live, with the owner:**
+  1. Write a test article with two images and a code block.
+  2. Close the tab mid-sentence and reopen; the text is restored.
+  3. Publish; the build shows `Live ✓`.
+  4. `/blog/<slug>/` matches the preview.
+  5. `curl -s $SITE_URL/blog/<slug>/ | grep og:image` matches.
+  6. Unpublish, then delete the test article.
+- [ ] **Step 4: dev.to migration.** Run `node web/scripts/devto-export.mjs joshuaer`. **OWNER** uploads the files, clicks "Copy to my storage", reviews the drafts, and publishes when ready.
+- [ ] **Step 5: Phase 5 review gate** (reviewer agent):
+  - design §5–§8.5, §10;
+  - Review Focus 1–3;
+  - IAM scope of blog-admin (S3 prefix, Amplify branch);
+  - no CSP violations on `/admin/edit/`.
+
+---
+
+## Phase 6 — Reader experience
+
+### Task 22: Views and readers
+
+**Spec:** design §6 (View dedupe, Reader, Stats), §7 (`/blog/stats`, `/view`), brief §3.3.
+
+**Files:**
+- Modify: `infra/lambda/blog/public.ts`, `public.test.ts`, `infra/lib/blog-stack.ts` (routes; SSM SecureString `/blog/visitor-salt` read at cold start)
+- Create: `web/src/components/blog/LiveCounts.tsx`, `web/src/lib/blog/visitor.ts`
+
+**Interfaces:**
+- `POST /blog/articles/{id}/view` `{ visitorId }` (UUID, else 400) → `{ views, readers }`:
+  - conditional put `VIEW#<id>#<hash>` with `ttl = now + 1800`; if new → `ADD views 1`;
+  - conditional put `READER#<id>#<hash>`; if new → `ADD readers 1`;
+  - unpublished article → 404.
+- `GET /blog/stats?ids=a,b` (≤ 50) → `Record<string, Stats>`.
+- `visitorId(): string`: localStorage `blog.visitor`, falling back to an in-memory id.
+- `LiveCounts({ articleId, mode: 'card'|'article' })`:
+  - `article` mode posts the view once when the tab is visible, then shows views · readers · likes · comments;
+  - `card` mode reads one batched `GET /blog/stats` per page.
+
+- [ ] **Step 1: Failing tests:**
+  - `a refresh within 30 minutes does not add a view`.
+  - `a new visitor adds a view and a reader`.
+  - `the same visitor after 30 minutes adds a view but not a reader`.
+  - `invalid visitorId → 400 with no writes`.
+  - `stats batch caps at 50 ids`.
+  - `raw visitorId is never written` (every written key contains only the hash).
+- [ ] **Step 2:** FAIL → implement → PASS. Commit `feat(blog): views and unique readers`.
+
+### Task 23: Blog index — cards, search, category filters
+
+**Spec:** design §8.1 (`/blog/`, category pages, `index.json`), §8.2 (states), brief §2.
+
+**Files:**
+- Create: `web/src/components/blog/BlogIndex.tsx`, `web/src/app/blog/index.json/route.ts`, `web/src/app/blog/category/[slug]/page.tsx`, `web/e2e/blog-index.spec.ts`
+- Modify: `web/src/app/blog/page.tsx`, `ArticleCard.tsx`, `web/package.json` (`pagefind` dev dep; `"postbuild": "pagefind --site out --glob \"blog/**/*.html\" --output-subdir pagefind"`), `web/src/app/blog/[slug]/page.tsx` (`data-pagefind-body` on the article, `data-pagefind-filter="category"` on category chips, `data-pagefind-meta` for title/description/date)
+
+**Interfaces:**
+- `index.json` (`dynamic = 'force-static'`): `CardData[]`, newest first, where `CardData = { id, slug, title, description, date, categories, tags, coverImage? }` (exported from `types.ts`).
+- `BlogIndex({ initial: CardData[]; categories: Category[]; activeCategory?: string })`:
+  - 12 cards server-rendered; "Load more" fetches `index.json` once and pages by 12.
+  - A non-empty query uses Pagefind (`/pagefind/pagefind.js`, loaded on first focus), with the category as a Pagefind filter.
+  - State lives in the URL: `?q=&category=`.
+  - Empty state "No articles match — try another word or category"; skeletons while loading.
+- Card: cover (or a `ProjectCover`-style typographic cover), title, description, date, first category, tags, `LiveCounts mode="card"`.
+
+- [ ] **Step 1: Failing e2e** (Pagefind runs inside `build:e2e`):
+  - `cards show title, description, date, category, tags, image and counts`.
+  - `search finds an article by a word only in its body`.
+  - `search by tag`.
+  - `category filter shows only that category`.
+  - `search and category work together`.
+  - `/blog/category/devops/ is pre-rendered with the chip active`.
+  - `no results shows the empty state`.
+  - `360px has no horizontal scroll`.
+- [ ] **Step 2:** FAIL → implement → PASS. Commit `feat(blog): index with search and category filters`.
+
+### Task 24: Article page complete, series pages, RSS, sitemap
+
+**Spec:** design §8.3, §8.1 (series, rss, sitemap), brief §3, §4.2.
+
+**Files:**
+- Create: `web/src/lib/blog/related.ts`, `related.test.ts`, `web/src/components/blog/{SeriesBox,ShareMenu,EngagementBar}.tsx`, `web/src/app/blog/series/[slug]/page.tsx`, `web/src/app/blog/rss.xml/route.ts`, `web/src/app/sitemap.ts`, `web/e2e/blog-article.spec.ts`
+- Modify: `web/src/app/blog/[slug]/page.tsx`
+- Delete: `web/public/sitemap.xml`
+
+**Interfaces:**
+- `relatedArticles(a: PublicArticle, all: PublicArticle[], n = 3): PublicArticle[]`: score = 2 × shared tags + shared categories; excludes self and the same series; ties go to the newer article.
+- `seriesNav(a: PublicArticle, all: PublicArticle[]): { series: Series; parts: { slug: string; title: string; position: number }[]; index: number; prev?: { slug: string; title: string }; next?: { slug: string; title: string } } | null`: published parts only, sorted by position.
+- `ShareMenu({ url, title })`: `navigator.share` when available; otherwise:
+  - Copy link (toast "Link copied");
+  - LinkedIn `https://www.linkedin.com/sharing/share-offsite/?url=`;
+  - X `https://x.com/intent/post?url=&text=`;
+  - WhatsApp `https://wa.me/?text=`;
+  - Facebook `https://www.facebook.com/sharer/sharer.php?u=`;
+  - Email `mailto:?subject=&body=`.
+- `EngagementBar`: like and comment slots (filled in Phase 7), share, counts; sticky at the side at ≥ 1024 px, bottom bar below that.
+- JSON-LD `BlogPosting`: headline, description, datePublished, dateModified, author Person, image, mainEntityOfPage.
+- RSS 2.0: the 20 newest articles.
+- Sitemap: `/`, `/how-it-works/`, `/blog/`, articles, series, categories, `/privacy/`. Never the `__empty__` pages.
+
+- [ ] **Step 1: Failing tests.**
+  - `related.test.ts`:
+    - `related ranks shared tags above shared categories and excludes the same series`.
+    - `series nav skips unpublished parts` (positions 1, 3 present → part 3's prev is part 1).
+    - `series order follows position not date`.
+  - `blog-article.spec.ts`:
+    - `shows title, description, author, date, updated date, reading time, categories, tags, counts`.
+    - `series box says "This article is part of the <name> series", Part 2 of 2, prev link works`.
+    - `series overview lists parts in order`.
+    - `related shows up to 3`.
+    - `copy link copies the canonical URL`.
+    - `share links carry the encoded URL`.
+    - `JSON-LD BlogPosting present`.
+    - `rss.xml parses with the fixture items`.
+    - `sitemap lists articles and not __empty__`.
+- [ ] **Step 2:** FAIL → implement → PASS. Commit `feat(blog): complete article page, series pages, share, RSS, sitemap`.
+
+### Task 25: Portfolio integration, admin stats, privacy, canary, Phase 6 gate
+
+**Spec:** design §8.1 (portfolio integration, `/privacy/`), §10 (monitoring), brief §9.1.
+
+**Files:**
+- Create: `web/src/app/privacy/page.tsx`
+- Modify:
+  - `web/src/components/Nav.tsx`: `[ BLOG ]` → `/blog/`.
+  - `web/src/components/sections/Community.tsx`: Writing = the 3 newest from `loadBlog()`, internal links; keep today's list while there are none.
+  - `web/src/components/sections/Footer.tsx`: Blog and Privacy links.
+  - `web/src/components/admin/ArticleList.tsx`: totals row.
+  - `infra/lib/talking-drum-stack.ts`: the canary also loads `${siteUrl}/blog/` and asserts 200 + the text `Blog`.
+  - `web/e2e/content.spec.ts`: nav includes BLOG.
+
+- [ ] **Step 1: Failing tests:**
+  - `nav has BLOG and it reaches /blog/`.
+  - `Writing links to internal blog articles`.
+  - `privacy page lists what is stored` (it contains `Google`, `email`, `comments`, `subscriptions`, `delete`).
+  - `axe: /blog/, an article, a series page, /privacy/ have zero serious/critical violations`.
+  - Stack test `canary script checks /blog/`.
+- [ ] **Step 2:** FAIL → implement → PASS; `cdk deploy TalkingDrumStack`.
+- [ ] **Step 3:** Push; `SUCCEED`. Lighthouse mobile on `$SITE_URL/blog/` and one live article: perf ≥ 90, others ≥ 95. The home page still meets its Part 1 scores.
+- [ ] **Step 4: Phase 6 review gate:** every bullet of brief §2.1–§4.2 has a passing test; Review Focus 4; the palette check passes.
+
+---
+
+## Phase 7 — Accounts & engagement
+
+### Task 26: Profiles, account linking, sign-in UI, profile cards
+
+**Spec:** design §6 (User profile), §7 (`/me`, `/users/{sub}`), §8.6, brief §6.
+
+**Files:**
+- Create: `infra/lambda/blog/user.ts`, `user.test.ts`, `infra/lambda/blog/presignup.ts`, `presignup.test.ts`, `web/src/components/blog/{SignInButton,ProfileCard,ProfileForm}.tsx`, `web/e2e/blog-account.spec.ts`
+- Modify:
+  - `infra/lib/blog-stack.ts`: blog-user function; pre-sign-up trigger with `cognito-idp:ListUsers` and `cognito-idp:AdminLinkProviderForUser` on the pool.
+  - `infra/lambda/blog/public.ts`: `GET /users/{sub}`.
+  - `web/src/app/account/page.tsx`.
+  - `web/src/components/Nav.tsx`: avatar / Sign in.
+
+**Interfaces:**
+- `GET /me` → `Profile & { emailPublic: boolean; email: string }`, created from the token claims on the first call.
+- `PUT /me` `{ name?, headline?, profession?, role?, country?, city?, emailPublic? }`: each ≤ 120 chars, trimmed, control characters stripped. `sub` always comes from the JWT.
+- `DELETE /me`: removes the profile, the user's likes (decrementing counts) and the Cognito user. Their comments remain with `author: null` ("Deleted user").
+- `GET /users/{sub}` → `Profile`, with email only when `emailPublic`.
+- `presignup.ts`:
+  - `PreSignUp_ExternalProvider` with an existing user of the same verified email → `AdminLinkProviderForUser` (one `sub`).
+  - `PreSignUp_SignUp` with an existing Google user → link the other way.
+- `ProfileCard({ sub })`: a button-triggered popover; `Esc` closes and focus returns. Shows picture or initials, name, headline, profession/role, country.
+
+- [ ] **Step 1: Failing tests:**
+  - `PUT /me ignores a body sub and only edits the caller`.
+  - `profile fields over 120 chars → 400`.
+  - `GET /users/{sub} hides email unless emailPublic`.
+  - `DELETE /me removes likes and decrements counts`.
+  - `presignup links Google to an existing email user`.
+  - e2e:
+    - `first sign-in lands on /account/ with the Google name pre-filled and optional fields editable`.
+    - `profile card opens from a name and closes with Esc`.
+- [ ] **Step 2:** FAIL → implement → PASS. Commit `feat(accounts): profiles, account linking, profile cards`.
+
+### Task 27: Likes and the likers list
+
+**Spec:** design §6 (Like), §7, brief §7.1.
+
+**Files:**
+- Modify: `infra/lambda/blog/user.ts`, `public.ts`, tests, `web/src/components/blog/EngagementBar.tsx`
+- Create: `web/src/components/blog/{LikeButton,LikersList}.tsx`, `web/e2e/blog-likes.spec.ts`
+
+**Interfaces:**
+- `PUT /blog/articles/{id}/like` → `{ liked: true, likes }`; `DELETE` → `{ liked: false, likes }`. Both run as a transaction: a conditional put/delete plus `ADD likes ±1`. A failed condition returns the current state with the count unchanged.
+- `GET /blog/articles/{id}/likes?cursor=` → `{ items: Profile[]; cursor? }`, 50 per page.
+- `LikeButton`: optimistic toggle with rollback; signed out → `signIn(location.href)`.
+
+- [ ] **Step 1: Failing tests:**
+  - `liking twice keeps likes at 1`.
+  - `unlike when not liked is a no-op`.
+  - `like on an unpublished article → 404`.
+  - e2e: `like, see 1, open likers, open a profile card, unlike`; `signed-out like opens sign-in`.
+- [ ] **Step 2:** FAIL → implement → PASS. Commit `feat(engagement): likes and likers list`.
+
+### Task 28: Threaded comments, edit/delete, moderation, author alerts
+
+**Spec:** design §6 (Comment / reply), §7, §8.6 (Threaded comments), brief §7.2.
+
+**Files:**
+- Create: `web/src/lib/blog/comments.ts`, `comments.test.ts`, `web/src/components/blog/Comments.tsx`, `web/e2e/blog-comments.spec.ts`
+- Modify: `infra/lambda/blog/user.ts`, `public.ts`, tests, `infra/lib/blog-stack.ts` (SNS `blog-author-alerts` + email subscription `josuefotseu02@gmail.com`; blog-user `sns:Publish` on it), `web/src/lib/blog/markdown.test.ts`
+
+**Interfaces:**
+- `POST /blog/articles/{id}/comments` `{ body, parentId? }` → 201 `CommentDTO`:
+  - Parent at depth 3 → stored with the parent's `parentId` at depth 3 (the client adds the `@Name ` prefix).
+  - Parent missing, or from another article → 400.
+  - 5/min and 50/day per `sub` → 429.
+  - Publishes to `blog-author-alerts`: `New comment on "<title>" by <name>: <first 200 chars> — <SITE_URL>/blog/<slug>/#comment-<id>`.
+- `PATCH /comments/{articleId}/{commentId}` `{ body }` → `CommentDTO` (owner only; sets `updatedAt`).
+- `DELETE /comments/{articleId}/{commentId}`: owner or admin. With replies → `deleted: true` and the body cleared; without → removed. `comments` is decremented in both cases.
+- `GET /blog/articles/{id}/comments?cursor=` → `{ items: CommentDTO[]; cursor? }`: Query `CMT#` descending, collecting until 10 distinct roots plus every item of the 10th root.
+- `buildTree(items: CommentDTO[]): CommentNode[]` (`CommentNode = CommentDTO & { replies: CommentNode[] }`): roots newest first, replies oldest first, pages merged by `rootId`.
+- `replyTarget(c: CommentDTO, authorName: string): { parentId: string; prefix: string }`: depth < 3 → `{ parentId: c.id, prefix: '' }`; depth 3 → `{ parentId: c.parentId!, prefix: '@' + authorName + ' ' }`.
+- `Comments({ articleId })`:
+  - count heading, comment box on top, threads indented with a copper rule per level;
+  - avatar/name/headline open ProfileCard;
+  - relative time with the exact date in `title`;
+  - body via `renderComment`;
+  - Reply, Edit/Delete (own), Delete (admin), "edited", "[deleted]";
+  - Load more; anchors `#comment-<id>`.
+
+- [ ] **Step 1: Failing tests:**
+  - `cannot edit or delete another user's comment` (403, no write).
+  - `admin can delete any comment`.
+  - `reply to a depth-3 comment is stored at depth 3 under the same parent`.
+  - `parent from another article → 400`.
+  - `deleting a comment with replies keeps a [deleted] placeholder`.
+  - `6th comment within a minute → 429`.
+  - `new comment publishes an author alert`.
+  - `comment page returns whole threads`.
+  - `buildTree nests replies and merges pages`.
+  - `replyTarget flattens at depth 3`.
+  - `comment renderer drops images, headings and raw HTML`.
+  - e2e:
+    - `comment, reply, reply to reply; a 4th-level reply shows @Name at level 3`.
+    - `edit own shows edited`.
+    - `delete own with replies shows [deleted]`.
+    - `signed-out user reads threads and sees Sign in to comment`.
+- [ ] **Step 2:** FAIL → implement → PASS. Deploy; **OWNER** confirms the SNS email. Commit `feat(engagement): threaded comments with moderation and author alerts`.
+
+### Task 29: Email one-time-code sign-in (SES sandbox) and Phase 7 gate
+
+**Spec:** design §4 (Auth), §8.6, §12 (Phase 7), brief §6.1 option 2.
+
+**Files:**
+- Modify: `infra/lib/blog-stack.ts`, `infra/test/blog-stack.test.ts`
+
+- [ ] **Step 1: Failing stack tests:**
+  - `pool allows EMAIL_OTP as a first factor`.
+  - `pool sends email through SES` (`EmailConfiguration.EmailSendingAccount: 'DEVELOPER'`).
+  - `name is a required attribute`.
+  - `client supports COGNITO and Google`.
+- [ ] **Step 2: Implement.**
+  - SES email identity `josuefotseu02@gmail.com` (sandbox).
+  - `email: UserPoolEmail.withSES({ fromEmail, sesRegion: 'us-east-1' })`.
+  - `signInPolicy.allowedFirstAuthFactors: { password: true, emailOtp: true }`.
+  - `selfSignUpEnabled: true`; `standardAttributes.fullname.required: true`.
+  - Client `authFlows.user: true`.
+- [ ] **Step 3:** Deploy. **OWNER** clicks the SES verification email. Verify one more test recipient; sign up with an email code on managed login → lands on `/account/` with the name set.
+- [ ] **Step 4:** Push; `SUCCEED`.
+  - Live smoke: a Google user likes, comments and replies to a reply; a second browser sees the profile card; the owner gets the alert and deletes the comment.
+  - **Phase 7 review gate:** Review Focus 2 and 3; the authZ matrix; no email address in any public response (`GET /users`, `/likes`, `/comments` contain no `@` except in comment bodies).
+
+---
+
+## Phase 8 — Subscriptions & notifications
+
+### Task 30: Subscribe API — form, confirm, preferences, unsubscribe, push registration
+
+**Spec:** design §6 (Subscriber, Push subscription), §7 (`/subscribe*`), §9 (consent), brief §8.
+
+**Files:**
+- Create: `infra/lambda/blog/subscribe.ts`, `subscribe.test.ts`
+- Modify: `infra/lib/blog-stack.ts`: blog-subscribe function; SSM SecureString `/blog/hmac-key` and `/blog/vapid` (JSON `{publicKey, privateKey}`), generated once with `npx web-push generate-vapid-keys` and stored with `aws ssm put-parameter --type SecureString`.
+
+**Interfaces:**
+- `POST /subscribe` `{ name, email, country?, city?, userStatus?: 'student'|'professional', profession?, scope: 'all'|'categories', categories?: string[], channels: { email: boolean; push: boolean }, website?: string }` → always 202 `{ ok: true, token? }`:
+  - `token` is returned only when `channels.push`.
+  - `website` is the honeypot; filled → no write.
+  - Email channel while `EMAIL_ENABLED=false` → 400.
+  - Push only → `active`; with email → `pending` (confirm email sent from Task 34).
+  - Consent record per channel: `{ channel, granted: true, at, textVersion: 'v1', source: 'subscribe-form' }`.
+- `token(subId) = base64url(subId + '.' + HMAC-SHA256(key, subId))`; `verifyToken(t): string | null` (constant-time compare).
+- `GET /subscribe/confirm?token=` → sets `confirmedAt`, status `active`, 302 to `/subscribe/manage/?token=…&confirmed=1`.
+- `GET /subscribe/preferences?token=` → the subscriber's view (no internal keys). `PUT` updates it and appends a consent record per channel change.
+- `POST /subscribe/unsubscribe?token=[&all=1]`: channels off, or remove everything and keep `SUPPRESS#<sha256(email)>`. Also serves the RFC 8058 one-click POST.
+- `POST /subscribe/push?token=` `{ endpoint, keys: { p256dh, auth } }`: the endpoint must be `https:`.
+
+- [ ] **Step 1: Failing tests:**
+  - `token for one subscriber cannot read or change another` (tampered → 404, zero writes).
+  - `same email twice updates preferences and does not reveal existence`.
+  - `honeypot filled → no write`.
+  - `4th subscribe from one IP within an hour → 429`.
+  - `email channel refused while EMAIL_ENABLED is false`.
+  - `consent recorded per channel and on every change`.
+  - `unsubscribe all keeps only a suppression hash`.
+  - `re-subscribing after suppression creates a fresh consent record`.
+  - `push endpoint must be https`.
+- [ ] **Step 2:** FAIL → implement → PASS. Commit `feat(subscribe): subscription API with consent records and signed links`.
+
+### Task 31: Subscribe dialog, manage page, service worker
+
+**Spec:** design §8.7, §9 (service worker, manifest), brief §8.1–§8.3.
+
+**Files:**
+- Create: `web/src/components/blog/SubscribeDialog.tsx`, `web/src/lib/push.ts`, `web/public/sw.js`, `web/public/manifest.webmanifest`, `web/src/app/subscribe/manage/page.tsx`, `web/e2e/blog-subscribe.spec.ts`
+- Modify: `web/src/app/blog/page.tsx`, `web/src/app/blog/[slug]/page.tsx` (Subscribe buttons), `web/src/app/layout.tsx` (`<link rel="manifest">`)
+
+**Interfaces:**
+- `pushSupport(): 'supported'|'ios-needs-home-screen'|'unsupported'`.
+- `subscribePush(token: string): Promise<'granted'|'denied'|'error'>`: calls `Notification.requestPermission()` only inside this click-driven call, then `pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: NEXT_PUBLIC_VAPID_PUBLIC_KEY })`, then `POST /subscribe/push`.
+- `sw.js`: `push` → `showNotification(title, { body, data: { url }, icon: '/favicon.svg' })`; `notificationclick` → `clients.openWindow(url)`. No fetch handler.
+- Dialog (design §8.7):
+  - native `<dialog>`, focus trapped, `Esc` closes;
+  - job title only for "Working professional";
+  - category checkboxes when "Only these topics" is chosen;
+  - nothing pre-ticked;
+  - the email checkbox only when `NEXT_PUBLIC_EMAIL_ENABLED === 'true'`, otherwise "Email updates coming soon";
+  - success and error states.
+
+- [ ] **Step 1: Failing e2e:**
+  - `no permission prompt before the user ticks and submits` (spy via `addInitScript`).
+  - `required name and email enforced`.
+  - `job title appears only for Working professional`.
+  - `choosing topics sends scope categories`.
+  - `email option hidden until enabled`.
+  - `manage page updates topics and unsubscribes`.
+  - `axe on the dialog and manage page`.
+- [ ] **Step 2:** FAIL → implement → PASS. Commit `feat(subscribe): subscribe dialog, push registration, manage page`.
+
+### Task 32: Notification worker and publish trigger
+
+**Spec:** design §5.1 step 4, §9, Review Focus 5.
+
+**Files:**
+- Create: `infra/lambda/blog/notify.ts`, `notify.test.ts`
+- Modify:
+  - `infra/lambda/blog/admin.ts`: pass `enqueue` (`SendMessage {articleId}`).
+  - `infra/lib/blog-stack.ts`:
+    - SQS `blog-notify` (visibility 900 s; DLQ with maxReceiveCount 20);
+    - notify Lambda 512 MB / 900 s, batch size 1, `reportBatchItemFailures`;
+    - DLQ alarm `ApproximateNumberOfMessagesVisible > 0` → ops-alerts.
+
+**Interfaces:**
+- `makeNotifyHandler(deps: { ddb; sqs; ses?; sendPush: (sub: { endpoint: string; keys: { p256dh: string; auth: string } }, payload: string) => Promise<{ statusCode: number }>; tableName; queueUrl; siteUrl; emailEnabled: boolean; fetchImpl?: typeof fetch; now? })`, consuming `SQSEvent` bodies `{ articleId }`:
+  1. Skip if the article isn't published or `notifiedAt` is set.
+  2. `GET ${siteUrl}/blog/<slug>/` ≠ 200 → `ChangeMessageVisibility(60)` + batch item failure.
+  3. Active subscribers with scope `all` or overlapping categories.
+  4. Per channel: conditional put `NOTIF#<articleId>` / `<subId>#<channel>`, then send.
+  5. Push 404/410 → delete that `PUSH#` item.
+  6. Set `notifiedAt`.
+- Push payload: `{ title, body: description (≤ 140 chars), url: '/blog/<slug>/' }`.
+
+- [ ] **Step 1: Failing tests:**
+  - `waits until the page returns 200`.
+  - `DevOps-only subscriber is not notified for a Networking article`.
+  - `scope all is notified`.
+  - `retried message notifies each subscriber once`.
+  - `republish does not notify again`.
+  - `410 from push removes the subscription`.
+  - `email skipped when emailEnabled is false`.
+  - `draft-only article is never notified`.
+- [ ] **Step 2:** FAIL → implement → PASS. Deploy; set the Amplify env `NEXT_PUBLIC_VAPID_PUBLIC_KEY`. Commit `feat(notify): category-matched push notifications after publish`.
+
+### Task 33: Subscriber admin and Phase 8 gate
+
+**Spec:** design §7 (`/admin/subscribers`), brief §9.2.
+
+**Files:**
+- Create: `web/src/components/admin/SubscriberList.tsx`, `web/e2e/blog-subscribers.spec.ts`
+- Modify: `infra/lambda/blog/admin.ts`, `admin.test.ts`, `web/src/components/admin/AdminShell.tsx` (enable Subscribers)
+
+**Interfaces:**
+- `GET /admin/subscribers?status=&category=&channel=&q=&cursor=` → `{ items: AdminSubscriber[]; cursor?; totals: { active; pending; unsubscribed } }`. `AdminSubscriber` = all subscriber fields + `channels` + `consents` + `pushDevices: number`.
+- `PUT /admin/subscribers/{id}` `{ channels?: { email?: false; push?: false }; status?: 'unsubscribed' }`: the admin can only turn things **off**. Appends a consent record with `source: 'admin'`.
+- `DELETE /admin/subscribers/{id}`: removes the subscriber and their push items, keeping a suppression hash.
+- UI:
+  - table: name, email, country/city, student/professional, profession, topics, channel badges, status, created;
+  - filters and search;
+  - detail drawer with the consent history;
+  - Remove (with a confirm dialog).
+
+- [ ] **Step 1: Failing tests:**
+  - `admin cannot turn a channel on`.
+  - `non-admin 403`.
+  - e2e: `filter by category and channel, open details with consent history, remove`.
+- [ ] **Step 2:** FAIL → implement → PASS.
+- [ ] **Step 3:** Push; `SUCCEED`.
+  - Live smoke: subscribe in desktop Chrome, push only, *DevOps* only → a DevOps test article notifies after its page is live; a Networking test article does not. Unpublish and delete both.
+  - **Phase 8 review gate:** Review Focus 5, consent records, privacy, DLQ alarm.
+
+---
+
+## Phase 9 — Domain & email go-live (BLOCKED until the owner buys the domain)
+
+### Task 34: Custom domain, SES production, email features on
+
+**Spec:** design §12 (Phase 9), §9 (email), §2.3 (double opt-in, one-click unsubscribe).
+
+**Files:**
+- Create: `infra/lambda/blog/email.ts`, `email.test.ts`, `docs/ses-production-request.md`
+- Modify: `infra/lib/blog-stack.ts`, `infra/lambda/blog/subscribe.ts`, `notify.ts` (+ tests), `customHttp.yml`, `web/src/content/site.ts` (`SITE_URL`), `web/public/robots.txt`, `docs/submission/urls.md`
+
+**Interfaces:**
+- `confirmEmail(name: string, link: string): { subject: string; html: string; text: string }`
+- `articleEmail(a: PublicArticle, links: { article: string; preferences: string; unsubscribe: string }): { subject; html; text; headers: { 'List-Unsubscribe': string; 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } }`
+- Both use the palette, include a plain-text part, and have no tracking pixels.
+
+- [ ] **Step 1: OWNER** gives the domain name and registrar.
+- [ ] **Step 2: DNS and Amplify domain.**
+  - Amplify custom domain (`create-domain-association`, apex + `www`); the **OWNER** adds the DNS records if the domain is not in Route 53.
+  - SES domain identity with Easy DKIM, custom MAIL FROM `mail.<domain>`, and DMARC `v=DMARC1; p=quarantine; rua=mailto:<owner>`.
+- [ ] **Step 3: SES production request.**
+  - Draft `docs/ses-production-request.md`: use case (sign-in codes + opt-in article notifications), double opt-in, one-click unsubscribe, the account-level suppression list for bounces and complaints, expected volume.
+  - **OWNER** approves the text.
+  - Run `aws sesv2 put-account-details --production-access-enabled --mail-type TRANSACTIONAL --website-url https://<domain> --use-case-description "…" --contact-language EN`.
+  - Wait for AWS's answer. If refused: report to the owner, keep email off, and stop.
+- [ ] **Step 4: Failing tests:**
+  - `confirmation email contains the confirm link and no tracking pixels`.
+  - `article email has List-Unsubscribe and one-click headers`.
+  - `notify emails only confirmed email channels`.
+  - `subscribe with email creates pending and sends exactly one confirmation`.
+- [ ] **Step 5:** Implement. Set `EMAIL_ENABLED=true`, Cognito `fromEmail: no-reply@<domain>`, and the Amplify env `NEXT_PUBLIC_EMAIL_ENABLED=true`.
+- [ ] **Step 6:** Update `SITE_URL`, CORS origins, Cognito callback URLs, Google OAuth origins and redirect (**OWNER**, Google Console), CSP, canonical, RSS, sitemap, `urls.md` and the canary URL. Deploy both stacks; push; `SUCCEED`.
+- [ ] **Step 7: Live:**
+  - Email-code sign-in works for an unverified address.
+  - Subscribe by email → confirm → publish a test article → the email lands in the inbox with a working one-click unsubscribe.
+  - mail-tester.com ≥ 9/10.
+- [ ] **Step 8: Whole-module review** (final reviewer agent): every row of design §15 checked. Optional **OWNER** step: set `canonical_url` on the old dev.to posts.
