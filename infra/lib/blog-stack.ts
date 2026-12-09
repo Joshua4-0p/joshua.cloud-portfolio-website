@@ -34,8 +34,9 @@ export class BlogStack extends cdk.Stack {
     if (!adminUrl) throw new Error('pass -c adminUrl=<admin site URL> (http://localhost:3001 until the admin app exists)');
     const userPoolId = ctx('userPoolId') ?? 'us-east-1_PDZIZtYgE';
     const cognitoDomain = ctx('cognitoDomain') ?? 'us-east-1pdziztyge.auth.us-east-1.amazoncognito.com';
-    const siteOrigins = [siteUrl, 'http://localhost:3000'];
-    const adminOrigins = [adminUrl, 'http://localhost:3001'];
+    const uniq = (a: string[]) => [...new Set(a)]; // CloudFormation rejects duplicate items (adminUrl may equal the localhost origin)
+    const siteOrigins = uniq([siteUrl, 'http://localhost:3000']);
+    const adminOrigins = uniq([adminUrl, 'http://localhost:3001']);
 
     // Data
     this.table = new ddb.Table(this, 'Blog', {
@@ -109,7 +110,7 @@ export class BlogStack extends cdk.Stack {
     this.client = mkClient('SiteClient', 'blog-site',
       [`${siteUrl}/account/`, 'http://localhost:3000/account/'], [`${siteUrl}/`, 'http://localhost:3000/']);
     this.adminClient = mkClient('AdminClient', 'blog-admin',
-      [`${adminUrl}/`, 'http://localhost:3001/'], [`${adminUrl}/`, 'http://localhost:3001/']);
+      adminOrigins.map((o) => `${o}/`), adminOrigins.map((o) => `${o}/`));
 
     const issuer = `https://cognito-idp.us-east-1.amazonaws.com/${userPoolId}`;
     this.authorizer = new HttpJwtAuthorizer('SiteAuth', issuer, { jwtAudience: [this.client.userPoolClientId] });

@@ -114,6 +114,19 @@ describe('BlogStack', () => {
     }
   });
 
+  it('adminUrl=http://localhost:3001 yields unique origins in bucket and admin API CORS', () => {
+    const lt = Template.fromStack(new BlogStack(
+      new App({ context: { siteUrl: 'https://example.com', adminUrl: 'http://localhost:3001' } }), 'L', { env }));
+    const bucket: any = Object.values(lt.findResources('AWS::S3::Bucket'))[0];
+    expect(bucket.Properties.CorsConfiguration.CorsRules[0].AllowedOrigins).toEqual(['http://localhost:3001']);
+    const api: any = Object.values(lt.findResources('AWS::ApiGatewayV2::Api')).find((a: any) => a.Properties.Name === 'blog-admin-api');
+    expect(api.Properties.CorsConfiguration.AllowOrigins).toEqual(['http://localhost:3001']);
+    for (const c of Object.values(lt.findResources('AWS::Cognito::UserPoolClient')) as any[]) {
+      expect(new Set(c.Properties.CallbackURLs).size).toBe(c.Properties.CallbackURLs.length);
+      expect(new Set(c.Properties.LogoutURLs).size).toBe(c.Properties.LogoutURLs.length);
+    }
+  });
+
   it('adminUrl is required', () => {
     expect(() => new BlogStack(new App({ context: { siteUrl: 'https://example.com' } }), 'X', { env })).toThrow(/adminUrl/);
   });
