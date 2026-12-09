@@ -5,6 +5,7 @@ import {
   DynamoDBDocumentClient, GetCommand, PutCommand, UpdateCommand, DeleteCommand, QueryCommand,
   TransactWriteCommand, BatchWriteCommand, BatchGetCommand,
 } from '@aws-sdk/lib-dynamodb';
+import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
 import { AmplifyClient, StartJobCommand, ListJobsCommand } from '@aws-sdk/client-amplify';
 import { makeAdminHandler } from './admin';
 import { ADMIN_ROUTES } from './admin-routes';
@@ -14,12 +15,15 @@ const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const amplify = new AmplifyClient({});
 const ddbMock = mockClient(ddb);
 const ampMock = mockClient(amplify);
+const s3 = new S3Client({ region: 'us-east-1', credentials: { accessKeyId: 'AK', secretAccessKey: 'SK' } });
+const s3Mock = mockClient(s3);
+const fetchMock = vi.fn();
 const MEDIA = 'media.example.net';
 const NOW = Date.UTC(2026, 11, 9, 12, 0, 0);
 const TS = new Date(NOW).toISOString();
 const enqueue = vi.fn(async (_id: string) => {});
 const handler = makeAdminHandler({
-  ddb, amplify, tableName: 'T', appId: 'app1', branch: 'main', mediaHost: MEDIA, enqueue, now: () => NOW,
+  ddb, amplify, tableName: 'T', appId: 'app1', branch: 'main', mediaHost: MEDIA, s3, bucket: 'bkt', fetch: fetchMock as any, enqueue, now: () => NOW,
 });
 
 interface EvOpts { params?: Record<string, string>; body?: unknown; raw?: string; headers?: Record<string, string>; groups?: string[]; noAuth?: boolean; query?: Record<string, string> }
@@ -67,7 +71,7 @@ const tagDeltas = () => Object.fromEntries(txItems().filter((i) => String(i.Upda
 const ccf = () => new ConditionalCheckFailedException({ message: 'no', $metadata: {} });
 
 beforeEach(() => {
-  ddbMock.reset(); ampMock.reset(); enqueue.mockClear();
+  ddbMock.reset(); ampMock.reset(); s3Mock.reset(); fetchMock.mockReset(); enqueue.mockClear();
   ddbMock.on(QueryCommand).resolves({ Items: [] });
   ampMock.on(StartJobCommand).resolves({ jobSummary: { jobId: '7' } as any });
 });
@@ -348,5 +352,94 @@ describe('series and taxonomy', () => {
     const r = await call('PUT /admin/series/{id}/order', { params: { id: 's1' }, body: { articleIds: ['a1'] } });
     expect(r.status).toBe(400);
     expect(ddbMock.commandCalls(TransactWriteCommand)).toHaveLength(0);
+  });
+});
+
+describe('draft body cap', () => {
+  it('rejects a draft body over 200,000 bytes (UTF-8) with 400', async () => {
+    const body = '\u00e9'.repeat(100_001); // 200,002 bytes, 100,001 chars
+    const r = await call('PUT /admin/articles/{id}', { params: { id: 'a1' }, headers: { 'if-match': '3' }, body: { fields: { ...fields, body } } });
+    expect(r.status).toBe(400);
+    expect(r.body).toEqual({ error: 'invalid' });
+    expect(ddbMock.calls()).toHaveLength(0);
+  });
+});
+
+describe('images', () => {
+  const upload = (body: unknown) => call('POST /admin/images/upload-url', { body });
+  const imp = (url: string) => call('POST /admin/images/import', { body: { articleId: 'a1', url } });
+  const resp = (body: string | Uint8Array | ReadableStream | null, init: ResponseInit = {}) =>
+    new Response(body, { status: 200, headers: { 'content-type': 'image/png' }, ...init });
+  beforeEach(() => { getArticle(draftItem()); ddbMock.on(PutCommand).resolves({}); s3Mock.on(PutObjectCommand).resolves({}); });
+
+  it('upload-url rejects image/svg+xml and bytes > 5 MB', async () => {
+    expect((await upload({ articleId: 'a1', contentType: 'image/svg+xml', bytes: 100 })).status).toBe(400);
+    expect((await upload({ articleId: 'a1', contentType: 'image/png', bytes: 5_000_001 })).status).toBe(400);
+    expect((await upload({ articleId: 'a1', contentType: 'image/png', bytes: 0 })).status).toBe(400);
+    expect(ddbMock.commandCalls(PutCommand)).toHaveLength(0);
+  });
+
+  it('upload-url 404s for an unknown article', async () => {
+    getArticle(undefined);
+    expect((await upload({ articleId: 'a1', contentType: 'image/png', bytes: 100 })).status).toBe(404);
+  });
+
+  it('upload-url key is server-generated under the article prefix', async () => {
+    const r = await upload({ articleId: 'a1', contentType: 'image/webp', bytes: 1234, key: 'articles/other/evil.webp' });
+    expect(r.status).toBe(200);
+    expect(r.body.key).toMatch(/^articles\/a1\/[0-9A-Z]{26}\.webp$/);
+    expect(r.body.publicUrl).toBe(`https://${MEDIA}/${r.body.key}`);
+    expect(r.body.fields.key).toBe(r.body.key);
+    expect(r.body.fields['Content-Type']).toBe('image/webp');
+    expect(r.body.url).toMatch(/^https:\/\/bkt\.s3[.a-z0-9-]*\.amazonaws\.com\/?$/);
+    const policy = JSON.parse(Buffer.from(r.body.fields.Policy, 'base64').toString());
+    expect(policy.conditions).toContainEqual(['content-length-range', 1, 5_000_000]);
+    expect(policy.conditions).toContainEqual(['eq', '$Content-Type', 'image/webp']);
+    const exp = Date.parse(policy.expiration);
+    expect(exp).toBeGreaterThan(Date.now() - 1000); // signed with real clock by the SDK
+    const item = ddbMock.commandCalls(PutCommand)[0].args[0].input.Item!;
+    expect(item).toMatchObject({ pk: 'ART#a1', sk: `IMG#${r.body.key}`, s3Key: r.body.key, bytes: 1234, contentType: 'image/webp', uploadedAt: TS });
+  });
+
+  it('import rejects http:, bad hosts, non-image content-type and bodies over 5 MB without writing to S3', async () => {
+    expect((await imp('http://example.com/a.png')).status).toBe(400);
+    expect((await imp('https://localhost/a.png')).status).toBe(400);
+    expect((await imp('https://127.0.0.1/a.png')).status).toBe(400);
+    expect((await imp('https://[::1]/a.png')).status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fetchMock.mockResolvedValueOnce(resp('<html>', { headers: { 'content-type': 'text/html' } }));
+    expect((await imp('https://example.com/a')).status).toBe(400);
+
+    // no content-length header: the stream is capped, not trusted
+    const chunk = new Uint8Array(1_000_000);
+    let sent = 0;
+    const stream = new ReadableStream({ pull(c) { if (sent++ < 8) c.enqueue(chunk); else c.close(); } });
+    fetchMock.mockResolvedValueOnce(resp(stream));
+    expect((await imp('https://example.com/big.png')).status).toBe(400);
+    expect(sent).toBeLessThan(8);
+
+    // redirect to http, and too many redirects
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: 'http://example.com/x.png' } }));
+    expect((await imp('https://example.com/r')).status).toBe(400);
+    fetchMock.mockImplementation(async () => new Response(null, { status: 302, headers: { location: 'https://example.com/loop' } }));
+    expect((await imp('https://example.com/loop')).status).toBe(400);
+    expect(fetchMock.mock.calls.length).toBeLessThanOrEqual(1 + 1 + 1 + 1 + 1 + 4);
+
+    expect(s3Mock.commandCalls(PutObjectCommand)).toHaveLength(0);
+    expect(ddbMock.commandCalls(PutCommand)).toHaveLength(0);
+  });
+
+  it('import stores the image and returns a media CDN URL', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 301, headers: { location: '/real.png' } }))
+      .mockResolvedValueOnce(resp(new Uint8Array([1, 2, 3, 4])));
+    const r = await imp('https://example.com/a.png');
+    expect(r.status).toBe(200);
+    expect(r.body.key).toMatch(/^articles\/a1\/[0-9A-Z]{26}\.png$/);
+    expect(r.body.publicUrl).toBe(`https://${MEDIA}/${r.body.key}`);
+    const put = s3Mock.commandCalls(PutObjectCommand)[0].args[0].input;
+    expect(put).toMatchObject({ Bucket: 'bkt', Key: r.body.key, ContentType: 'image/png' });
+    expect(Buffer.from(put.Body as Uint8Array)).toEqual(Buffer.from([1, 2, 3, 4]));
+    expect(ddbMock.commandCalls(PutCommand)[0].args[0].input.Item).toMatchObject({ sk: `IMG#${r.body.key}`, bytes: 4, contentType: 'image/png' });
   });
 });

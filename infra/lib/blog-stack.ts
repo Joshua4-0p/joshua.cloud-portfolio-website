@@ -147,9 +147,11 @@ export class BlogStack extends cdk.Stack {
     // blog-admin: articles, drafts, publishing, series, taxonomy
     const adminFn = this.fn('BlogAdmin', 'lambda/blog/admin.ts', {
       TABLE_NAME: this.table.tableName, APP_ID: amplifyAppId, BRANCH: 'main',
-      MEDIA_HOST: this.mediaCdn.distributionDomainName,
+      MEDIA_HOST: this.mediaCdn.distributionDomainName, MEDIA_BUCKET: this.mediaBucket.bucketName,
     });
     this.table.grantReadWriteData(adminFn);
+    // presigned POST is signed with this role; PutObject on articles/* and nothing else on the bucket
+    adminFn.addToRolePolicy(new iam.PolicyStatement({ actions: ['s3:PutObject'], resources: [this.mediaBucket.arnForObjects('articles/*')] }));
     const branchArn = `arn:aws:amplify:us-east-1:${this.account}:apps/${amplifyAppId}/branches/main`;
     adminFn.addToRolePolicy(new iam.PolicyStatement({
       actions: ['amplify:StartJob', 'amplify:ListJobs'],

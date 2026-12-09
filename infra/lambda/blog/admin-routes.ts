@@ -9,5 +9,6 @@ export const ADMIN_ROUTES = [
   'PUT /admin/series/{id}/order',
   'GET /admin/categories', 'POST /admin/categories', 'PUT /admin/categories/{slug}', 'DELETE /admin/categories/{slug}',
   'GET /admin/tags', 'DELETE /admin/tags/{slug}',
+  'POST /admin/images/upload-url', 'POST /admin/images/import',
 ] as const;
 export type AdminRoute = typeof ADMIN_ROUTES[number];

@@ -173,6 +173,15 @@ describe('BlogStack', () => {
     expect(id).toBeTruthy();
   });
 
+  it('blog-admin can PutObject on articles/* only, nothing else on the bucket', () => {
+    const stmts = Object.values(t.findResources('AWS::IAM::Policy')).flatMap((p: any) => p.Properties.PolicyDocument.Statement)
+      .filter((st: any) => [st.Action].flat().some((a: string) => a.startsWith('s3:')));
+    const put = stmts.filter((st: any) => [st.Action].flat().includes('s3:PutObject'));
+    expect(put).toHaveLength(1);
+    expect(put[0].Action).toBe('s3:PutObject');
+    expect(JSON.stringify(put[0].Resource)).toContain('/articles/*');
+  });
+
   it('adminUrl is required', () => {
     expect(() => new BlogStack(new App({ context: { siteUrl: 'https://example.com' } }), 'X', { env })).toThrow(/adminUrl/);
   });

@@ -3,6 +3,8 @@ import {
   DynamoDBDocumentClient, GetCommand, PutCommand, UpdateCommand, DeleteCommand, QueryCommand, type QueryCommandInput,
   TransactWriteCommand, BatchWriteCommand, BatchGetCommand,
 } from '@aws-sdk/lib-dynamodb';
+import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
+import { createPresignedPost } from '@aws-sdk/s3-presigned-post';
 import { AmplifyClient, StartJobCommand, ListJobsCommand } from '@aws-sdk/client-amplify';
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from 'aws-lambda';
 import { json, parseJson, claims, isAdmin, routeKey } from './http';
@@ -18,6 +20,9 @@ export interface AdminDeps {
   appId: string;
   branch: string;
   mediaHost: string;
+  s3: S3Client;
+  bucket: string;
+  fetch?: typeof fetch;
   enqueue?: (articleId: string) => Promise<void>;
   now?: () => number;
 }
@@ -36,6 +41,9 @@ const SEED_CATEGORIES: [string, string][] = [
   ['software-development', 'Software Development'],
 ];
 const FIELD_KEYS = ['title', 'description', 'body', 'coverImage', 'categories', 'tags', 'seriesId', 'seriesPosition'] as const;
+const IMAGE_TYPES: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
+const IMPORT_TIMEOUT_MS = 5000;
+const MAX_REDIRECTS = 3;
 const ZERO: Stats = { views: 0, readers: 0, likes: 0, comments: 0 };
 
 const err = (status: number, error: string, extra: Item = {}) => json(status, { error, ...extra });
@@ -57,6 +65,7 @@ export function cleanFields(x: unknown, partial: boolean): ArticleFields | null 
   const f: Item = { ...(partial ? { title: '', description: '', body: '', categories: [], tags: [] } : {}), ...x };
   const { title, description, body, categories, tags, coverImage, seriesId, seriesPosition } = f;
   if (!isStr(title) || !isStr(description) || !isStr(body) || !isStrArr(categories) || !isStrArr(tags)) return null;
+  if (Buffer.byteLength(body) > LIMITS.bodyBytes) return null; // else autosave dies on DynamoDB's item size limit
   const out: ArticleFields = { title, description, body, categories, tags };
   if (coverImage != null && coverImage !== '') { if (!isStr(coverImage)) return null; out.coverImage = coverImage; }
   if (seriesId != null && seriesId !== '') { if (!isStr(seriesId)) return null; out.seriesId = seriesId; }
@@ -82,7 +91,7 @@ const toSeries = (i: Item): Series => ({ id: i.id, slug: i.slug, name: i.name, d
 const toCategory = (i: Item): Category => ({ slug: i.slug, name: i.name, order: i.order });
 const toTag = (i: Item): Tag => ({ slug: i.slug, name: i.name, count: i.count ?? 0 });
 
-export function makeAdminHandler({ ddb, amplify, tableName: TableName, appId, branch, mediaHost, enqueue, now = Date.now }: AdminDeps) {
+export function makeAdminHandler({ ddb, amplify, tableName: TableName, appId, branch, mediaHost, s3, bucket, fetch: doFetch = fetch, enqueue, now = Date.now }: AdminDeps) {
   const iso = () => new Date(now()).toISOString();
 
   // ---- data helpers ----
@@ -276,7 +285,7 @@ export function makeAdminHandler({ ddb, amplify, tableName: TableName, appId, br
     const cur = await getArticle(id);
     if (!cur) return notFound();
     if (cur.status === 'draft') return conflict();
-    if (cur.status === 'published') { // already unlisted: just rebuild (safe retry)
+    if (cur.status === 'published') {
       const ts = iso();
       try {
         await ddb.send(new TransactWriteCommand({
@@ -292,6 +301,7 @@ export function makeAdminHandler({ ddb, amplify, tableName: TableName, appId, br
         }));
       } catch (x) { if (isName(x, 'TransactionCanceledException')) return conflict(); throw x; }
     }
+    // already unlisted: just rebuild (safe retry)
     return json(200, { status: 'unlisted', jobId: await startJob() });
   }
 
@@ -440,6 +450,74 @@ export function makeAdminHandler({ ddb, amplify, tableName: TableName, appId, br
     return noContent();
   }
 
+  // ---- images ----
+  const imageItem = (articleId: string, key: string, bytes: number, contentType: string) => ddb.send(new PutCommand({
+    TableName, Item: { pk: `ART#${articleId}`, sk: `IMG#${key}`, s3Key: key, url: `https://${mediaHost}/${key}`, bytes, contentType, uploadedAt: iso() },
+  }));
+
+  async function uploadUrl({ body }: Ctx) {
+    const { articleId, contentType, bytes } = body;
+    const ext = isStr(contentType) ? IMAGE_TYPES[contentType] : undefined;
+    if (!isStr(articleId) || !PARAM_RE.test(articleId) || !ext || !Number.isInteger(bytes) || bytes < 1 || bytes > LIMITS.imageBytes) return bad();
+    if (!await getArticle(articleId)) return notFound();
+    const key = `articles/${articleId}/${newId(now())}.${ext}`;
+    const post = await createPresignedPost(s3, {
+      Bucket: bucket, Key: key, Expires: 300,
+      Fields: { 'Content-Type': contentType },
+      Conditions: [['content-length-range', 1, LIMITS.imageBytes], ['eq', '$Content-Type', contentType]],
+    });
+    await imageItem(articleId, key, bytes, contentType);
+    return json(200, { url: post.url, fields: post.fields, publicUrl: `https://${mediaHost}/${key}`, key });
+  }
+
+  /** https, and a hostname rather than an IP literal or localhost. null = not allowed. */
+  const okImportUrl = (raw: string, base?: string): URL | null => {
+    let u: URL;
+    try { u = new URL(raw, base); } catch { return null; }
+    const h = u.hostname;
+    if (u.protocol !== 'https:' || h === 'localhost' || h.endsWith('.localhost') || h.startsWith('[') || /^[\d.]+$/.test(h)) return null;
+    // ponytail: no DNS check, so a public name resolving to a private IP passes; Lambda sits outside the VPC, so nothing internal to reach.
+    return u;
+  };
+
+  /** Follows up to MAX_REDIRECTS hops, re-checking each; returns the image bytes or null. */
+  async function fetchImage(start: string): Promise<{ data: Buffer; contentType: string } | null> {
+    const signal = AbortSignal.timeout(IMPORT_TIMEOUT_MS);
+    let u = okImportUrl(start);
+    for (let hop = 0; u && hop <= MAX_REDIRECTS; hop++) {
+      const res = await doFetch(u, { redirect: 'manual', signal });
+      const loc = res.headers.get('location');
+      if (res.status >= 300 && res.status < 400 && loc) { await res.body?.cancel(); u = okImportUrl(loc, u.href); continue; }
+      const contentType = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+      if (!res.ok || !IMAGE_TYPES[contentType] || !res.body) { await res.body?.cancel(); return null; }
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      const reader = res.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.length;
+        if (total > LIMITS.imageBytes) { await reader.cancel(); return null; }
+        chunks.push(value);
+      }
+      return total ? { data: Buffer.concat(chunks), contentType } : null;
+    }
+    return null;
+  }
+
+  async function importImage({ body }: Ctx) {
+    const { articleId, url } = body;
+    if (!isStr(articleId) || !PARAM_RE.test(articleId) || !isStr(url) || url.length > 2000 || !okImportUrl(url)) return bad();
+    if (!await getArticle(articleId)) return notFound();
+    let img: Awaited<ReturnType<typeof fetchImage>>;
+    try { img = await fetchImage(url); } catch { return bad(); } // timeout, DNS or TLS failure
+    if (!img) return bad();
+    const key = `articles/${articleId}/${newId(now())}.${IMAGE_TYPES[img.contentType]}`;
+    await s3.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: img.data, ContentType: img.contentType, CacheControl: 'public, max-age=31536000, immutable' }));
+    await imageItem(articleId, key, img.data.length, img.contentType);
+    return json(200, { publicUrl: `https://${mediaHost}/${key}`, key });
+  }
+
   const routes: Record<AdminRoute, (c: Ctx) => Promise<Res>> = {
     'GET /admin/articles': listArticles,
     'POST /admin/articles': createArticle,
@@ -460,6 +538,8 @@ export function makeAdminHandler({ ddb, amplify, tableName: TableName, appId, br
     'DELETE /admin/categories/{slug}': deleteCategory,
     'GET /admin/tags': listTags,
     'DELETE /admin/tags/{slug}': deleteTag,
+    'POST /admin/images/upload-url': uploadUrl,
+    'POST /admin/images/import': importImage,
   };
 
   return async (e: APIGatewayProxyEventV2): Promise<Res> => {
@@ -493,4 +573,6 @@ export const handler = makeAdminHandler({
   appId: process.env.APP_ID!,
   branch: process.env.BRANCH ?? 'main',
   mediaHost: process.env.MEDIA_HOST!,
+  s3: new S3Client({}),
+  bucket: process.env.MEDIA_BUCKET!,
 });
