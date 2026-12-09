@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { blogApi } from '@/lib/blog/api';
 import type { AdminArticle, Category, Series } from '@/lib/blog/types';
 import BuildStatus from './BuildStatus';
@@ -33,15 +33,6 @@ export default function ArticleList() {
   const [tab, setTab] = useState<Status>('draft');
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState(false);
-  const router = useRouter();
-  const [creating, setCreating] = useState<'busy' | 'failed' | null>(null);
-
-  async function create() {
-    setCreating('busy');
-    const r = await blogApi<AdminArticle>('/admin/articles', { method: 'POST', auth: true, body: '{}' });
-    if (r.ok) router.push(`/edit/?id=${encodeURIComponent(r.data.id)}`);
-    else setCreating('failed');
-  }
 
   useEffect(() => {
     let live = true;
@@ -56,7 +47,8 @@ export default function ArticleList() {
         <h1 className="font-display text-[clamp(40px,6vw,72px)]">Articles</h1>
         <div className="flex flex-wrap items-center gap-3">
           <BuildStatus />
-          <button type="button" className={button} disabled={creating === 'busy'} onClick={() => void create()}>New article</button>
+          {/* The editor creates the article on its first edit, so an abandoned "New article" leaves nothing behind. */}
+          <Link href="/edit/?new=1" className={button}>New article</Link>
           {/* Task 20 wires the Markdown import here. */}
           <button type="button" className={`${ghost} disabled:opacity-60`} disabled title="Arrives with Markdown import">Upload Markdown</button>
         </div>
@@ -71,7 +63,6 @@ export default function ArticleList() {
         ))}
       </div>
 
-      {creating === 'failed' && <p role="alert" className="mt-4 text-copper-hi">Could not create a new article. Try again.</p>}
       {error && (
         <p role="alert" className="mt-8 text-copper-hi">
           Could not load articles. <button type="button" className="underline" onClick={() => { setError(false); void fetchList().then((d) => (d ? setData(d) : setError(true))); }}>Retry</button>

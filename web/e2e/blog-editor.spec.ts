@@ -1,75 +1,10 @@
 import { test, expect } from './fixtures';
 import type { Page, Route } from '@playwright/test';
-import { API, axeClean, signInAs } from './admin-helpers';
+import { art, axeClean, backend, PNG, READY, signInAs, type Fields } from './admin-helpers';
 
-// A small in-memory admin API (shapes from infra/lambda/blog/admin.ts) plus the S3 presigned POST and the media CDN.
-const S3 = /media-bucket\.s3\.us-east-1\.amazonaws\.com/;
-const MEDIA = /media\.example\.com/;
-const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 const pixel = { name: 'pixel.png', mimeType: 'image/png', buffer: PNG };
 const GIF = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64'); // 1x1
 const gif = (extra: number) => ({ name: 'image.gif', mimeType: 'image/gif', buffer: Buffer.concat([GIF, Buffer.alloc(extra)]) });
-
-type Fields = { title: string; description: string; body: string; categories: string[]; tags: string[]; seriesId?: string; coverImage?: string };
-type Art = { id: string; slug: string; status: string; version: number; draft: Fields & { savedAt: string }; published?: Fields; publishedAt?: string; originallyPublishedAt?: string; updatedAt: string; hasUnpublishedChanges: boolean };
-
-const art = (id: string, f: Partial<Fields> = {}, extra: Partial<Art> = {}): Art => ({
-  id, slug: '', status: 'draft', version: 1, updatedAt: '2026-12-01T10:00:00Z', hasUnpublishedChanges: false,
-  draft: { title: '', description: '', body: '', categories: [], tags: [], savedAt: '2026-12-01T10:00:00Z', ...f }, ...extra,
-});
-const READY = { title: 'My Title', description: 'A short summary.', body: 'Some **text**.', categories: ['aws'] };
-
-async function backend(page: Page, articles: Art[], s3: (r: Route) => Promise<void> = (r) => r.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*' } })) {
-  const db = {
-    articles: new Map(articles.map((a) => [a.id, a])),
-    series: [{ id: 's1', slug: 'serverless', name: 'Serverless' }] as { id: string; slug: string; name: string }[],
-    categories: [{ slug: 'aws', name: 'AWS', order: 1 }, { slug: 'devops', name: 'DevOps', order: 2 }],
-    tags: [{ slug: 'aws', name: 'aws', count: 3 }, { slug: 'cdk', name: 'cdk', count: 1 }],
-    calls: [] as string[],
-    bodies: [] as { call: string; body: Record<string, unknown> }[],
-  };
-  await page.route(API, async (route) => {
-    const req = route.request();
-    const p = new URL(req.url()).pathname, m = req.method();
-    const call = `${m} ${p}`;
-    const body = req.postData() ? JSON.parse(req.postData()!) : {};
-    if (p !== '/admin/build') { db.calls.push(call); db.bodies.push({ call, body }); }
-    const ok = (json: unknown, status = 200, headers: Record<string, string> = {}) => route.fulfill({ status, json, headers });
-    const id = p.split('/')[3];
-    const a = db.articles.get(id);
-    if (call === 'GET /admin/articles') return ok({ items: [...db.articles.values()] });
-    if (call === 'POST /admin/articles') { const n = art('n1'); db.articles.set('n1', n); return ok(n, 201); }
-    if (call === 'GET /admin/series') return ok({ items: db.series });
-    if (call === 'POST /admin/series') { const s = { id: `s${db.series.length + 1}`, slug: 'x', name: body.name }; db.series.push(s); return ok(s, 201); }
-    if (call === 'GET /admin/categories') return ok({ items: db.categories });
-    if (call === 'GET /admin/tags') return ok({ items: db.tags });
-    if (call === 'GET /admin/build') return ok({ status: 'NONE' });
-    if (call === 'POST /admin/images/upload-url')
-    {
-      const key = `articles/a1/${body.contentType === 'image/gif' ? `g${body.bytes}.gif` : 'img1.webp'}`; // GIFs keep their size
-      return ok({ url: 'https://media-bucket.s3.us-east-1.amazonaws.com/', fields: { key }, publicUrl: `https://media.example.com/${key}`, key });
-    }
-    if (m === 'DELETE' && p.startsWith('/admin/categories/')) return ok({ error: 'conflict', inUse: 2 }, 409);
-    if (m === 'PUT' && /\/admin\/series\/\w+\/order/.test(p)) return ok({ articleIds: body.articleIds });
-    if (!a) return ok({ error: 'not_found' }, 404);
-    if (m === 'GET') return ok(a, 200, { etag: `"${a.version}"` });
-    if (m === 'PUT') {
-      if (req.headers()['if-match'] !== String(a.version)) return ok({ error: 'conflict', current: a }, 409);
-      a.version++; a.draft = { ...body.fields, savedAt: '2026-12-09T10:00:00Z' };
-      return ok({ version: a.version, savedAt: a.draft.savedAt });
-    }
-    if (p.endsWith('/publish')) {
-      a.status = 'published'; a.slug ||= 'my-title'; a.publishedAt ??= '2026-12-09T10:00:00Z'; a.published = a.draft;
-      return ok({ status: 'published', slug: a.slug, jobId: 'j1' });
-    }
-    if (p.endsWith('/unpublish')) { a.status = 'unlisted'; return ok({ status: 'unlisted', jobId: 'j2' }); }
-    if (m === 'DELETE') { db.articles.delete(id); return route.fulfill({ status: 204 }); }
-    return ok({ error: 'not_found' }, 404);
-  });
-  await page.route(S3, s3);
-  await page.route(MEDIA, (r) => r.fulfill({ body: PNG, contentType: 'image/png' }));
-  return db;
-}
 
 const open = async (page: Page, id = 'a1') => {
   await page.goto(`/edit/?id=${id}`);
@@ -297,21 +232,35 @@ test('the PII override counts for one publish only, and Update asks again', asyn
   expect(db.calls.filter((c) => c.endsWith('/publish'))).toHaveLength(2);
 });
 
-test('save draft conflict shows a plain message', async ({ page }) => {
+test('save draft conflict opens the conflict dialog and does not publish', async ({ page }) => {
   const db = await backend(page, [art('a1', READY)]);
   await open(page);
   db.articles.get('a1')!.version = 9; // saved elsewhere
   await body(page).fill('mine');
   await page.getByRole('button', { name: 'Save draft' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'changed somewhere else' })).toBeVisible();
+  const dialog = page.getByRole('dialog', { name: 'Changed elsewhere' });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Publish article' }).getByRole('button', { name: 'Publish now' }).click();
+  await expect(dialog).toBeVisible(); // publishing waits for the conflict to be resolved
+  expect(db.calls.filter((c) => c.endsWith('/publish'))).toEqual([]);
 });
 
-test('new article creates a draft and opens it; delete returns to the list', async ({ page }) => {
+test('new article is created by its first keystroke; delete returns to the list', async ({ page }) => {
   const db = await backend(page, []);
   await page.goto('/');
-  await page.getByRole('button', { name: 'New article' }).click();
-  await expect(page).toHaveURL(/\/edit\/\?id=n1$/);
+  await page.getByRole('link', { name: 'New article' }).click();
+  await expect(page).toHaveURL(/\/edit\/\?new=1$/);
   await expect(body(page)).toBeEditable();
+  expect(db.calls.filter((c) => !c.startsWith('GET'))).toEqual([]); // opening alone creates nothing
+  await body(page).pressSequentially('Hi there');
+  await expect(page).toHaveURL(/\/edit\/\?id=n1$/);
+  await expect(body(page)).toHaveValue('Hi there'); // no remount, nothing typed meanwhile lost
+  await expect(page.getByTestId('save-indicator')).toHaveText(/^Saved \d\d:\d\d ✓$/);
+  expect(db.articles.get('n1')!.draft.body).toBe('Hi there');
+  expect(db.calls.filter((c) => c === 'POST /admin/articles')).toHaveLength(1);
   await page.getByRole('button', { name: 'Delete' }).click();
   await page.getByRole('dialog', { name: 'Delete article' }).getByRole('button', { name: 'Delete' }).click();
   await expect(page.getByRole('heading', { name: 'Articles' })).toBeVisible();

@@ -32,8 +32,8 @@ function Dialog({ title, confirm, onConfirm, onClose, children }: {
   );
 }
 
-export default function PublishBar({ id, draft, meta, dirty, uploads, save, setMeta, toast }: {
-  id: string; draft: Draft; meta: Meta; dirty: boolean; uploads: number;
+export default function PublishBar({ id, draft, meta, uploads, save, setMeta, toast }: {
+  id: string; draft: Draft; meta: Meta; uploads: number;
   save: () => Promise<boolean>; setMeta: (m: Meta) => void; toast: Toast;
 }) {
   const router = useRouter();
@@ -67,7 +67,8 @@ export default function PublishBar({ id, draft, meta, dirty, uploads, save, setM
   }
 
   const publish = (notifySubscribers: boolean, done: string) => run(done, async () => {
-    if (dirty && !(await save())) return false; // publishing copies the server's draft
+    // Publishing copies the server's draft: never while it is behind, offline or in conflict.
+    if (!(await save())) return false;
     const r = await blogApi<{ slug: string }>(`${path}/publish`, { method: 'POST', auth: true, body: JSON.stringify({ notify: notifySubscribers }) });
     if (!r.ok) {
       const listed = (r.body as { errors?: unknown } | undefined)?.errors;

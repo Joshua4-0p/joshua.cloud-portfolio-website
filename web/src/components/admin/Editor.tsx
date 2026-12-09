@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { adminPost, blogApi } from '@/lib/blog/api';
+import { createAutosave, type Autosave, type SaveResult, type SaveStatus } from '@/lib/blog/autosave';
 import { uploadImage } from '@/lib/blog/images';
 import { renderArticle } from '@/lib/blog/markdown';
 import { countWords, isMediaUrl, LIMITS } from '@/lib/blog/rules';
@@ -15,25 +16,50 @@ import TagInput from './TagInput';
 import CategoryPicker from './CategoryPicker';
 import SeriesPicker from './SeriesPicker';
 import PublishBar, { MEDIA_HOST, type Meta } from './PublishBar';
+import SaveIndicator from './SaveIndicator';
+import ConflictDialog from './ConflictDialog';
+import RestorePrompt from './RestorePrompt';
 
-/** Everything the owner edits. Task 19's autosave receives this from `edit`, the single change path. */
+/** Everything the owner edits: the unit autosave stores and PUTs. */
 export interface Draft { fields: ArticleFields; originallyPublishedAt: string }
 export type Toast = (text: string, error?: boolean) => void;
+
+const EMPTY: Draft = { fields: { title: '', description: '', body: '', categories: [], tags: [] }, originallyPublishedAt: '' };
+const articlePath = (id: string) => `/admin/articles/${encodeURIComponent(id)}`;
+/** Key-order-independent JSON, to tell whether the device copy differs from the server's draft. */
+const canon = (v: unknown) => JSON.stringify(v, (_, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort()) : x));
+const toDraft = (a: AdminArticle): Draft => {
+  const fields: ArticleFields & { savedAt?: string } = { ...a.draft };
+  delete fields.savedAt;
+  return { fields, originallyPublishedAt: a.originallyPublishedAt?.slice(0, 10) ?? '' };
+};
+const putDraft = async (id: string, d: Draft, version: number): Promise<SaveResult> => {
+  const r = await blogApi<{ version: number; savedAt: string }>(articlePath(id), {
+    method: 'PUT', auth: true, ifMatch: version,
+    body: JSON.stringify({ fields: d.fields, originallyPublishedAt: d.originallyPublishedAt || null }),
+  });
+  return r.ok ? { ok: true, ...r.data } : { ok: false, status: r.status, current: (r.body as { current?: AdminArticle } | undefined)?.current };
+};
 
 const field = 'mt-2 w-full rounded border rule bg-transparent px-3 py-2';
 const label = 'font-mono text-xs tracking-[0.1em] text-ash';
 const IMAGE_TYPES = 'image/jpeg,image/png,image/webp,image/gif';
-export default function Editor({ id }: { id: string }) {
-  const [draft, setDraft] = useState<Draft | null>(null);
-  const [meta, setMeta] = useState<Meta | null>(null);
+/** `id` null = a new article: the first edit creates it (POST) and only then replaces the URL with ?id=. */
+export default function Editor({ id: openId, onCreate }: { id: string | null; onCreate?: (id: string) => void }) {
+  const [id, setId] = useState(openId);
+  const [draft, setDraft] = useState<Draft | null>(openId ? null : EMPTY);
+  const [meta, setMeta] = useState<Meta | null>(openId ? null : { status: 'draft', slug: '', hasUnpublishedChanges: false });
   const [loadError, setLoadError] = useState(false);
-  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState<{ status: SaveStatus; savedAt?: string }>({ status: 'saved' });
+  const [conflict, setConflict] = useState<{ theirs: AdminArticle; open: boolean } | null>(null);
+  const [restore, setRestore] = useState<Draft | null>(null);
   const [uploads, setUploads] = useState(0);
   const [tab, setTab] = useState<'write' | 'preview'>('write');
   const [toastMsg, setToastMsg] = useState<{ text: string; error?: boolean } | null>(null);
-  const ref = useRef<Draft | null>(null);
-  const version = useRef(0);
-  const edits = useRef(0);
+  const ref = useRef<Draft | null>(openId ? null : EMPTY);
+  const auto = useRef<Autosave<Draft> | null>(null);
+  const created = useRef<Promise<string | null> | null>(openId ? Promise.resolve(openId) : null);
+  const gone = useRef(false);
   const pending = useRef(new Set<string>()); // upload placeholders in flight
   const ta = useRef<HTMLTextAreaElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
@@ -42,51 +68,99 @@ export default function Editor({ id }: { id: string }) {
 
   const toast: Toast = (text, error) => setToastMsg({ text, error });
 
+  function load(a: AdminArticle): Draft {
+    ref.current = toDraft(a);
+    setDraft(ref.current);
+    setMeta({ status: a.status, slug: a.slug, publishedAt: a.publishedAt, hasUnpublishedChanges: a.hasUnpublishedChanges });
+    return ref.current;
+  }
+
+  /** The autosave instance owns the version and is the only thing that PUTs the draft. */
+  function start(articleId: string, version: number) {
+    const a = createAutosave<Draft>({ key: `blog.draft.${articleId}`, version, save: (d, v) => putDraft(articleId, d, v) });
+    a.onStatus((status, info) => {
+      setSaving((s) => ({ status, savedAt: info?.savedAt ?? s.savedAt }));
+      if (info?.current) setConflict({ theirs: info.current, open: true });
+    });
+    auto.current = a;
+    return a;
+  }
+
+  useEffect(() => () => { gone.current = true; auto.current?.dispose(); }, []);
+
   useEffect(() => {
+    if (!openId) return;
     let live = true;
-    void blogApi<AdminArticle>(`/admin/articles/${encodeURIComponent(id)}`, { auth: true }).then((r) => {
+    void blogApi<AdminArticle>(articlePath(openId), { auth: true }).then((r) => {
       if (!live) return;
       if (!r.ok) return setLoadError(true);
-      const a = r.data;
-      const fields: ArticleFields & { savedAt?: string } = { ...a.draft };
-      delete fields.savedAt;
-      ref.current = { fields, originallyPublishedAt: a.originallyPublishedAt?.slice(0, 10) ?? '' };
-      version.current = a.version;
-      setDraft(ref.current);
-      setMeta({ status: a.status, slug: a.slug, publishedAt: a.publishedAt, hasUnpublishedChanges: a.hasUnpublishedChanges });
+      const server = load(r.data);
+      const a = start(openId, r.data.version);
+      setSaving({ status: 'saved', savedAt: r.data.draft.savedAt });
+      const local = a.pendingLocal();
+      if (local && local.at > Date.parse(r.data.draft.savedAt) && canon(local.fields) !== canon(server)) setRestore(local.fields);
     });
     return () => { live = false; };
-  }, [id]);
+  }, [openId]);
+
+  /** The article's id; a new article is created by its first edit. Edits made meanwhile stay in `ref` and are saved after. */
+  function ensureId(): Promise<string | null> {
+    return (created.current ??= blogApi<AdminArticle>('/admin/articles', { method: 'POST', auth: true, body: '{}' }).then((r) => {
+      if (gone.current) return null;
+      if (!r.ok) {
+        created.current = null;
+        setSaving({ status: r.status === 0 ? 'offline' : 'error' });
+        setTimeout(() => { if (!gone.current && !auto.current) void ensureId(); }, 5000);
+        return null;
+      }
+      const a = start(r.data.id, r.data.version);
+      setId(r.data.id);
+      onCreate?.(r.data.id);
+      // Not router.replace: the page keys the Editor on its id, and a remount would drop what is being typed.
+      history.replaceState(null, '', `?id=${encodeURIComponent(r.data.id)}`);
+      a.change(ref.current!);
+      return r.data.id;
+    }));
+  }
 
   /** The one change path: every edit to any field goes through here. */
   function edit(patch: Partial<ArticleFields>, originallyPublishedAt?: string) {
     const cur = ref.current!;
-    const next = { fields: { ...cur.fields, ...patch }, originallyPublishedAt: originallyPublishedAt ?? cur.originallyPublishedAt };
+    commit({ fields: { ...cur.fields, ...patch }, originallyPublishedAt: originallyPublishedAt ?? cur.originallyPublishedAt });
+  }
+  function commit(next: Draft) {
     ref.current = next;
-    edits.current++;
     setDraft(next);
-    setDirty(true);
     setMeta((m) => (m?.status === 'published' ? { ...m, hasUnpublishedChanges: true } : m));
-    // Task 19: autosave.change(next)
+    if (auto.current) auto.current.change(next);
+    else { setSaving({ status: 'dirty' }); void ensureId(); }
   }
 
-  /** Manual save of the draft copy (PUT with If-Match). */
+  /** "Save draft" and the save before publishing: the same queue as autosave, so two PUTs never race. */
   async function save(): Promise<boolean> {
-    const d = ref.current!, sent = edits.current;
-    const r = await blogApi<{ version: number; savedAt: string }>(`/admin/articles/${encodeURIComponent(id)}`, {
-      method: 'PUT', auth: true, ifMatch: version.current,
-      body: JSON.stringify({ fields: d.fields, originallyPublishedAt: d.originallyPublishedAt || null }),
-    });
-    if (r.ok) {
-      version.current = r.data.version;
-      if (edits.current === sent) setDirty(false);
-      return true;
-    }
-    toast(r.status === 409
-      ? 'This article was changed somewhere else (another tab or device). Reload the page to get the newer version.'
-      : `Could not save the draft (${r.error}).`, true);
-    return false;
+    const a = auto.current;
+    if (!a) return false;
+    await a.flush();
+    const s = a.status();
+    if (s === 'conflict') setConflict((c) => c && { ...c, open: true });
+    else if (s !== 'saved') toast('Could not save the draft. It is kept on this device and saving retries automatically.', true);
+    return s === 'saved';
   }
+
+  async function resolve(choice: 'mine' | 'theirs') {
+    const theirs = conflict!.theirs;
+    setConflict(null);
+    if (choice === 'theirs') load(theirs);
+    await auto.current!.resolveConflict(choice);
+  }
+
+  // Leaving with anything the server doesn't have asks first.
+  useEffect(() => {
+    if (saving.status === 'saved') return;
+    const stay = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    addEventListener('beforeunload', stay);
+    return () => removeEventListener('beforeunload', stay);
+  }, [saving.status]);
 
   /** Applies a toolbar edit to the textarea as one undoable insertText; setRangeText if execCommand is unavailable. */
   function apply(r: Edit) {
@@ -136,7 +210,7 @@ export default function Editor({ id }: { id: string }) {
       pending.current.add(ph);
       apply(insertAt(ta.current!.value, ta.current!.selectionEnd, ph));
       setUploads((n) => n + 1);
-      uploadImage(id, file, adminPost)
+      ensureId().then((aid) => (aid ? uploadImage(aid, file, adminPost) : Promise.reject(new Error('Could not create the article. Try again.'))))
         .then(({ publicUrl, alt }) => replaceInBody(ph, `![${alt.replace(/[[\]]/g, '')}](${publicUrl})`),
           (e: Error) => { replaceInBody(ph, ''); toast(e.message, true); })
         .finally(() => { pending.current.delete(ph); setUploads((n) => n - 1); });
@@ -145,7 +219,11 @@ export default function Editor({ id }: { id: string }) {
 
   async function uploadCover(file: File) {
     setUploads((n) => n + 1);
-    try { edit({ coverImage: (await uploadImage(id, file, adminPost)).publicUrl }); }
+    try {
+      const aid = await ensureId();
+      if (!aid) throw new Error('Could not create the article. Try again.');
+      edit({ coverImage: (await uploadImage(aid, file, adminPost)).publicUrl });
+    }
     catch (e) { toast((e as Error).message, true); }
     finally { setUploads((n) => n - 1); }
   }
@@ -180,13 +258,24 @@ export default function Editor({ id }: { id: string }) {
         <Link href="/" className="font-mono text-sm hover:text-copper-hi">← Articles</Link>
         <span data-testid="status-badge" className="rounded-full border border-copper/50 px-3 py-1 font-mono text-xs text-copper-hi">{badge(meta)}</span>
       </div>
+      {restore && (
+        <RestorePrompt local={restore}
+          onRestore={() => { setRestore(null); commit(restore); }}
+          onDiscard={() => { setRestore(null); try { localStorage.removeItem(`blog.draft.${id}`); } catch { /* nothing stored */ } }} />
+      )}
 
-      <div role="tablist" aria-label="Editor mode" className="mt-6 flex gap-2 font-mono text-sm">
-        {(['write', 'preview'] as const).map((t) => (
-          <button key={t} type="button" role="tab" id={`${uid}-${t}-tab`} aria-controls={`${uid}-${t}`} aria-selected={tab === t}
-            tabIndex={tab === t ? 0 : -1} onClick={() => setTab(t)} onKeyDown={onTabKey}
-            className={`rounded-full border px-4 py-2 capitalize ${tab === t ? 'border-copper bg-copper/15 text-copper-hi' : 'rule hover:border-copper'}`}>{t}</button>
-        ))}
+      <div className="mt-6 flex flex-wrap items-center gap-3">
+        <div role="tablist" aria-label="Editor mode" className="flex gap-2 font-mono text-sm">
+          {(['write', 'preview'] as const).map((t) => (
+            <button key={t} type="button" role="tab" id={`${uid}-${t}-tab`} aria-controls={`${uid}-${t}`} aria-selected={tab === t}
+              tabIndex={tab === t ? 0 : -1} onClick={() => setTab(t)} onKeyDown={onTabKey}
+              className={`rounded-full border px-4 py-2 capitalize ${tab === t ? 'border-copper bg-copper/15 text-copper-hi' : 'rule hover:border-copper'}`}>{t}</button>
+          ))}
+        </div>
+        <div className="ml-auto flex items-center gap-3">
+          <SaveIndicator status={saving.status} savedAt={saving.savedAt} />
+          {conflict && !conflict.open && <button type="button" className="underline hover:text-copper-hi" onClick={() => setConflict({ ...conflict, open: true })}>Resolve</button>}
+        </div>
       </div>
 
       <div role="tabpanel" id={`${uid}-write`} aria-labelledby={`${uid}-write-tab`} hidden={tab !== 'write'} className="mt-6 space-y-6">
@@ -253,7 +342,10 @@ export default function Editor({ id }: { id: string }) {
         </label>
       </div>
 
-      <PublishBar id={id} draft={draft} meta={meta} dirty={dirty} uploads={uploads} save={save} setMeta={setMeta} toast={toast} />
+      {id && <PublishBar id={id} draft={draft} meta={meta} uploads={uploads} save={save} setMeta={setMeta} toast={toast} />}
+      {conflict?.open && (
+        <ConflictDialog mine={draft} theirs={conflict.theirs} onChoose={(c) => void resolve(c)} onClose={() => setConflict((c) => c && { ...c, open: false })} />
+      )}
       <p role="status" className={`fixed bottom-4 right-4 max-w-sm rounded border px-4 py-3 text-sm empty:border-0 empty:p-0 ${toastMsg?.error ? 'border-copper bg-ink text-copper-hi' : 'rule bg-ink'}`}>
         {toastMsg?.text}
       </p>

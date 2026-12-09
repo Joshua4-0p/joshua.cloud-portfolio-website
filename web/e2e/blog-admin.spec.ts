@@ -74,7 +74,7 @@ test('admin sees drafts and published tabs with badges', async ({ page }) => {
   const auth = await mockApi(page);
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Articles' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'New article' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'New article' })).toHaveAttribute('href', '/edit/?new=1');
   await expect(page.getByRole('button', { name: 'Upload Markdown' })).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Sections' })).toContainText('Categories & tags');
 
