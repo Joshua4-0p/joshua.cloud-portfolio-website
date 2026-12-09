@@ -11,6 +11,7 @@ export default defineConfig({
   testDir: 'e2e',
   timeout: 30_000,
   retries: external ? 1 : 0,
+  workers: 2, // the default (half the cores) starves the WebGL hero and the timing specs into false failures
   reporter: [['list']],
   use: { baseURL: external ?? 'http://localhost:4321', trace: 'retain-on-failure' },
   projects: [

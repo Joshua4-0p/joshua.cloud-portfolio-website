@@ -31,9 +31,9 @@ test('reload mid-edit offers restore and recovers text', async ({ page }) => {
   await body(page).fill('Only on this device.');
   await expect(indicator(page)).toHaveText('Offline — saved on this device');
   page.on('dialog', (d) => void d.accept()); // the leave-page prompt
-  down = false;
-  await page.reload();
+  await page.reload(); // still down: a 2 s retry landing before the reload would save it and leave nothing to restore
   await expect(body(page)).toHaveValue(READY.body); // never restored automatically
+  down = false;
   const prompt = page.getByRole('region', { name: 'Restore unsaved changes from this device?' });
   await expect(prompt).toContainText('Only on this device.');
   await axeClean(page);
