@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { blogApi } from '@/lib/blog/api';
 import type { AdminArticle, Category, Series } from '@/lib/blog/types';
 import BuildStatus from './BuildStatus';
@@ -11,7 +12,7 @@ const BADGE: Record<Status, string> = { draft: 'Draft', published: 'Published', 
 type Data = { articles: AdminArticle[]; series: Map<string, string>; categories: Map<string, string> };
 
 const day = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
-const badge = (a: AdminArticle) => (a.status === 'published' && a.hasUnpublishedChanges ? 'Published · unpublished changes' : BADGE[a.status]);
+export const badge = (a: Pick<AdminArticle, 'status' | 'hasUnpublishedChanges'>) => (a.status === 'published' && a.hasUnpublishedChanges ? 'Published · unpublished changes' : BADGE[a.status]);
 
 async function fetchList(): Promise<Data | null> {
   const [a, s, c] = await Promise.all([
@@ -32,6 +33,15 @@ export default function ArticleList() {
   const [tab, setTab] = useState<Status>('draft');
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState(false);
+  const router = useRouter();
+  const [creating, setCreating] = useState<'busy' | 'failed' | null>(null);
+
+  async function create() {
+    setCreating('busy');
+    const r = await blogApi<AdminArticle>('/admin/articles', { method: 'POST', auth: true, body: '{}' });
+    if (r.ok) router.push(`/edit/?id=${encodeURIComponent(r.data.id)}`);
+    else setCreating('failed');
+  }
 
   useEffect(() => {
     let live = true;
@@ -46,7 +56,7 @@ export default function ArticleList() {
         <h1 className="font-display text-[clamp(40px,6vw,72px)]">Articles</h1>
         <div className="flex flex-wrap items-center gap-3">
           <BuildStatus />
-          <a href="/edit/" className={button}>New article</a>
+          <button type="button" className={button} disabled={creating === 'busy'} onClick={() => void create()}>New article</button>
           {/* Task 20 wires the Markdown import here. */}
           <button type="button" className={`${ghost} disabled:opacity-60`} disabled title="Arrives with Markdown import">Upload Markdown</button>
         </div>
@@ -61,6 +71,7 @@ export default function ArticleList() {
         ))}
       </div>
 
+      {creating === 'failed' && <p role="alert" className="mt-4 text-copper-hi">Could not create a new article. Try again.</p>}
       {error && (
         <p role="alert" className="mt-8 text-copper-hi">
           Could not load articles. <button type="button" className="underline" onClick={() => { setError(false); void fetchList().then((d) => (d ? setData(d) : setError(true))); }}>Retry</button>

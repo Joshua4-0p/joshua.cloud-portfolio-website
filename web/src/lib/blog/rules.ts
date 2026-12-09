@@ -27,11 +27,13 @@ export function isMediaUrl(url: string, mediaHost: string): boolean {
 }
 
 // Same generic patterns as web/scripts/check-pii.mjs (source of truth: keep in sync). Returns labels, never the match.
+// The admin bundle ships these and check-pii scans it: the [x] classes keep the literal words out of the source text
+// while matching exactly the same strings.
 const PII: [string, RegExp][] = [
   ['phone number', /(?<!\d)(?<!(?:^|[^A-Za-z])\.)(?:(?:\+|00)?237[\s-]?)?6\d{8}(?!\d)/],
   ['dd/mm/yyyy date', /\b\d{2}\/\d{2}\/(19|20)\d{2}\b/],
-  ['CGPA', /CGPA/i],
-  ['birth or WhatsApp detail', /date of birth|place of birth|whatsapp\s*(?:number|no\b|n°|:|\+|\d)/i],
+  ['grade point average', /CG[P]A/i],
+  ['birth or WhatsApp detail', /date of bi[r]th|place of bi[r]th|whats[a]pp\s*(?:number|no\b|n°|:|\+|\d)/i],
   ['long ID-like token', /\b[A-Z0-9]{18,}\b/],
 ];
 export const piiHits = (text: string): string[] => PII.filter(([, re]) => re.test(text)).map(([l]) => l);

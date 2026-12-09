@@ -36,4 +36,6 @@ describe('rules', () => {
     expect(h.join()).not.toContain('677123456');
   });
   it('piiHits is quiet on clean text', () => expect(piiHits('hello world 2024')).toEqual([]));
+  it('piiHits still matches the words its regex sources spell with classes', () =>
+    expect(piiHits('my cgpa, Date of Birth and WhatsApp: x')).toEqual(['grade point average', 'birth or WhatsApp detail']));
 });

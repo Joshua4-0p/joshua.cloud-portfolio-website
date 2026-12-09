@@ -46,7 +46,7 @@ export default function AdminShell({ children }: { children: (section: string) =
     return (
       <Centered>
         {s.error && <p role="alert" className="mt-6 text-copper-hi">{s.error}</p>}
-        <button type="button" className={`mt-8 ${button}`} onClick={() => void signIn('/')}>Sign in with Google</button>
+        <button type="button" className={`mt-8 ${button}`} onClick={() => void signIn()}>Sign in with Google</button>
       </Centered>
     );
   if (!s.user.groups.includes('admin'))
@@ -68,7 +68,7 @@ export default function AdminShell({ children }: { children: (section: string) =
               <li key={x.id}>
                 {x.disabled
                   ? <span aria-disabled="true" className="block px-3 py-2 text-ash">{x.label} <span className="text-xs">(soon)</span></span>
-                  : <a href={`#${x.id}`} aria-current={section === x.id ? 'page' : undefined}
+                  : <a href={`/#${x.id}`} aria-current={section === x.id ? 'page' : undefined}
                       className={`block rounded px-3 py-2 hover:text-copper-hi ${section === x.id ? 'bg-bone/10 text-copper-hi' : ''}`}>{x.label}</a>}
               </li>
             ))}

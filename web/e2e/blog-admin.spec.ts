@@ -1,23 +1,6 @@
 import { test, expect } from './fixtures';
 import type { Page } from '@playwright/test';
-import AxeBuilder from '@axe-core/playwright';
-
-// Admin site (out-admin/, fake hosts from scripts/build-e2e-admin.mjs). A fake session is seeded in the exact
-// localStorage entry oidc-client-ts reads; the admin API is mocked with page.route (fixtures abort everything else).
-const API = /admin\.example\.execute-api\.us-east-1\.amazonaws\.com/;
-const KEY = 'oidc.user:https://cognito-idp.us-east-1.amazonaws.com/us-east-1_PDZIZtYgE:e2e-admin-client';
-
-const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
-const jwt = (claims: object) => `${b64({ alg: 'none' })}.${b64(claims)}.sig`;
-async function signInAs(page: Page, groups: string[]) {
-  const exp = Math.floor(Date.now() / 1000) + 3600;
-  const user = {
-    id_token: jwt({ sub: 'u1' }), access_token: jwt({ sub: 'u1', 'cognito:groups': groups, exp }), refresh_token: 'r',
-    token_type: 'Bearer', scope: 'openid email profile', expires_at: exp,
-    profile: { sub: 'u1', email: 'owner@example.com', name: 'Owner' },
-  };
-  await page.addInitScript(([k, v]) => localStorage.setItem(k, v), [KEY, JSON.stringify(user)]);
-}
+import { API, axeClean, jwt, signInAs } from './admin-helpers';
 
 const fields = (title: string, extra: object = {}) => ({ title, description: '', body: '', categories: ['aws'], tags: [], savedAt: '2026-12-01T10:00:00Z', ...extra });
 const zero = { views: 0, readers: 0, likes: 0, comments: 0 };
@@ -44,11 +27,6 @@ async function mockApi(page: Page, build: () => string = () => 'NONE') {
   });
   return auth;
 }
-
-const axeClean = async (page: Page) => {
-  const r = await new AxeBuilder({ page }).analyze();
-  expect(r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
-};
 
 test('signed out sees Sign in with Google, noindex and the neutral title', async ({ page }) => {
   await page.goto('/');
@@ -96,7 +74,7 @@ test('admin sees drafts and published tabs with badges', async ({ page }) => {
   const auth = await mockApi(page);
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Articles' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'New article' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'New article' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Upload Markdown' })).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Sections' })).toContainText('Categories & tags');
 
