@@ -135,6 +135,7 @@ exports.handler = async () => {
       notificationsWithSubscribers: [notif('ACTUAL', 20), notif('ACTUAL', 100), notif('FORECASTED', 100)],
     });
 
+    new cdk.CfnOutput(this, 'OpsAlertsArn', { value: ops.topicArn, exportName: 'OpsAlertsArn' });
     new cdk.CfnOutput(this, 'ApiUrl', { value: api.apiEndpoint });
     new cdk.CfnOutput(this, 'QueueUrl', { value: queue.queueUrl });
   }

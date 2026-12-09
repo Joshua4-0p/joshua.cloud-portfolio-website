@@ -1,0 +1,169 @@
+import * as cdk from 'aws-cdk-lib';
+import { Construct } from 'constructs';
+import * as ddb from 'aws-cdk-lib/aws-dynamodb';
+import * as s3 from 'aws-cdk-lib/aws-s3';
+import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
+import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
+import * as cognito from 'aws-cdk-lib/aws-cognito';
+import * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as apigw from 'aws-cdk-lib/aws-apigatewayv2';
+import { HttpJwtAuthorizer } from 'aws-cdk-lib/aws-apigatewayv2-authorizers';
+import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
+
+// Palette (Cognito colour format: RRGGBBAA, no '#')
+const INK = '0b0b0cff', COPPER = 'c8743cff', COPPER_HI = 'e8a06aff', BONE = 'f2ede4ff';
+
+export class BlogStack extends cdk.Stack {
+  public readonly table: ddb.Table;
+  public readonly api: apigw.HttpApi;
+  public readonly adminApi: apigw.HttpApi;
+  public readonly authorizer: HttpJwtAuthorizer;
+  public readonly adminAuthorizer: HttpJwtAuthorizer;
+  public readonly adminClient: cognito.UserPoolClient;
+  public readonly mediaBucket: s3.Bucket;
+  public readonly mediaCdn: cloudfront.Distribution;
+  public readonly userPool: cognito.IUserPool;
+  public readonly client: cognito.UserPoolClient;
+
+  constructor(scope: Construct, id: string, props?: cdk.StackProps) {
+    super(scope, id, props);
+    const ctx = (k: string) => this.node.tryGetContext(k) as string | undefined;
+    const siteUrl = ctx('siteUrl');
+    if (!siteUrl) throw new Error('pass -c siteUrl=https://...');
+    const adminUrl = ctx('adminUrl');
+    if (!adminUrl) throw new Error('pass -c adminUrl=<admin site URL> (http://localhost:3001 until the admin app exists)');
+    const userPoolId = ctx('userPoolId') ?? 'us-east-1_PDZIZtYgE';
+    const cognitoDomain = ctx('cognitoDomain') ?? 'us-east-1pdziztyge.auth.us-east-1.amazoncognito.com';
+    const siteOrigins = [siteUrl, 'http://localhost:3000'];
+    const adminOrigins = [adminUrl, 'http://localhost:3001'];
+
+    // Data
+    this.table = new ddb.Table(this, 'Blog', {
+      partitionKey: { name: 'pk', type: ddb.AttributeType.STRING },
+      sortKey: { name: 'sk', type: ddb.AttributeType.STRING },
+      billingMode: ddb.BillingMode.PAY_PER_REQUEST,
+      pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
+      timeToLiveAttribute: 'ttl',
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+    });
+    for (const n of [1, 2]) {
+      this.table.addGlobalSecondaryIndex({
+        indexName: `GSI${n}`,
+        partitionKey: { name: `gsi${n}pk`, type: ddb.AttributeType.STRING },
+        sortKey: { name: `gsi${n}sk`, type: ddb.AttributeType.STRING },
+      });
+    }
+
+    // Media: private bucket, served only through CloudFront (OAC)
+    this.mediaBucket = new s3.Bucket(this, 'Media', {
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+      cors: [{ allowedMethods: [s3.HttpMethods.POST], allowedOrigins: adminOrigins, allowedHeaders: ['*'], maxAge: 3600 }],
+    });
+    this.mediaCdn = new cloudfront.Distribution(this, 'MediaCdn', {
+      defaultBehavior: {
+        origin: origins.S3BucketOrigin.withOriginAccessControl(this.mediaBucket),
+        viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.HTTPS_ONLY,
+        cachePolicy: cloudfront.CachePolicy.CACHING_OPTIMIZED,
+      },
+    });
+
+    // Cognito: the pool, its Google IdP and its domain were created by the owner in the console.
+    this.userPool = cognito.UserPool.fromUserPoolId(this, 'UserPool', userPoolId);
+    new cognito.CfnUserPoolGroup(this, 'AdminGroup', { userPoolId, groupName: 'admin', description: 'Blog administrators' });
+
+    const mkClient = (cid: string, name: string, callbackUrls: string[], logoutUrls: string[]) => {
+      const c = new cognito.UserPoolClient(this, cid, {
+        userPool: this.userPool,
+        userPoolClientName: name,
+        generateSecret: false,
+        oAuth: {
+          flows: { authorizationCodeGrant: true },
+          scopes: [cognito.OAuthScope.OPENID, cognito.OAuthScope.EMAIL, cognito.OAuthScope.PROFILE],
+          callbackUrls, logoutUrls,
+        },
+        // Google only; the IdP lives outside this stack, referenced by name.
+        supportedIdentityProviders: [cognito.UserPoolClientIdentityProvider.custom('Google')],
+        refreshTokenRotationGracePeriod: cdk.Duration.seconds(30),
+        preventUserExistenceErrors: true,
+      });
+      // Managed login v2 shows an error page for a client with no branding style.
+      // ponytail: minimal settings (dark scheme, page background, primary button); refine in the branding designer.
+      const button = { defaults: { backgroundColor: COPPER, textColor: BONE }, hover: { backgroundColor: COPPER_HI, textColor: INK } };
+      new cognito.CfnManagedLoginBranding(this, `${cid}Branding`, {
+        userPoolId,
+        clientId: c.userPoolClientId,
+        useCognitoProvidedValues: false,
+        settings: {
+          categories: { global: { colorSchemeMode: 'DARK' } },
+          components: {
+            pageBackground: { lightMode: { color: INK }, darkMode: { color: INK } },
+            primaryButton: { lightMode: button, darkMode: button },
+          },
+        },
+      });
+      return c;
+    };
+    this.client = mkClient('SiteClient', 'blog-site',
+      [`${siteUrl}/account/`, 'http://localhost:3000/account/'], [`${siteUrl}/`, 'http://localhost:3000/']);
+    this.adminClient = mkClient('AdminClient', 'blog-admin',
+      [`${adminUrl}/`, 'http://localhost:3001/'], [`${adminUrl}/`, 'http://localhost:3001/']);
+
+    const issuer = `https://cognito-idp.us-east-1.amazonaws.com/${userPoolId}`;
+    this.authorizer = new HttpJwtAuthorizer('SiteAuth', issuer, { jwtAudience: [this.client.userPoolClientId] });
+    this.adminAuthorizer = new HttpJwtAuthorizer('AdminAuth', issuer, { jwtAudience: [this.adminClient.userPoolClientId] });
+
+    // APIs
+    const mkApi = (cid: string, apiName: string, allowOrigins: string[]) => {
+      const a = new apigw.HttpApi(this, cid, {
+        apiName,
+        corsPreflight: {
+          allowOrigins,
+          allowMethods: [
+            apigw.CorsHttpMethod.GET, apigw.CorsHttpMethod.POST, apigw.CorsHttpMethod.PUT,
+            apigw.CorsHttpMethod.PATCH, apigw.CorsHttpMethod.DELETE,
+          ],
+          allowHeaders: ['content-type', 'authorization', 'if-match'],
+          exposeHeaders: ['etag'],
+          maxAge: cdk.Duration.hours(2),
+        },
+      });
+      (a.defaultStage!.node.defaultChild as apigw.CfnStage).defaultRouteSettings = {
+        throttlingRateLimit: 10, throttlingBurstLimit: 50,
+      };
+      return a;
+    };
+    this.api = mkApi('BlogApi', 'blog-api', siteOrigins);
+    this.adminApi = mkApi('BlogAdminApi', 'blog-admin-api', adminOrigins);
+
+    new cdk.CfnOutput(this, 'BlogApiUrl', { value: this.api.apiEndpoint });
+    new cdk.CfnOutput(this, 'AdminApiUrl', { value: this.adminApi.apiEndpoint });
+    new cdk.CfnOutput(this, 'MediaCdnDomain', { value: this.mediaCdn.distributionDomainName });
+    new cdk.CfnOutput(this, 'MediaBucketName', { value: this.mediaBucket.bucketName });
+    new cdk.CfnOutput(this, 'UserPoolId', { value: userPoolId });
+    new cdk.CfnOutput(this, 'UserPoolClientId', { value: this.client.userPoolClientId });
+    new cdk.CfnOutput(this, 'AdminClientId', { value: this.adminClient.userPoolClientId });
+    new cdk.CfnOutput(this, 'CognitoDomain', { value: cognitoDomain });
+  }
+
+  /** Portfolio API routes; auth 'user' requires a site-client JWT. */
+  addRoutes(fn: lambda.IFunction, routes: { method: apigw.HttpMethod; path: string; auth: 'none' | 'user' }[]): void {
+    const integration = new HttpLambdaIntegration(`Int${this.node.children.length}`, fn);
+    for (const r of routes) {
+      this.api.addRoutes({
+        path: r.path, methods: [r.method], integration,
+        authorizer: r.auth === 'user' ? this.authorizer : undefined,
+      });
+    }
+  }
+
+  /** Admin API routes; always require an admin-client JWT (the Lambda still checks the admin group). */
+  addAdminRoutes(fn: lambda.IFunction, routes: { method: apigw.HttpMethod; path: string }[]): void {
+    const integration = new HttpLambdaIntegration(`Int${this.node.children.length}`, fn);
+    for (const r of routes) {
+      this.adminApi.addRoutes({ path: r.path, methods: [r.method], integration, authorizer: this.adminAuthorizer });
+    }
+  }
+}

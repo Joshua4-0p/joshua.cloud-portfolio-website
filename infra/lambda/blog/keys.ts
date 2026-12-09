@@ -1,0 +1,20 @@
+import { createHash, randomBytes } from 'node:crypto';
+
+const B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+
+/** ULID: 10 chars of ms timestamp + 16 random chars, Crockford base32 -> 26 chars, time-sortable. */
+export function newId(now: number = Date.now()): string {
+  let t = now, ts = '';
+  for (let i = 0; i < 10; i++) { ts = B32[t % 32] + ts; t = Math.floor(t / 32); }
+  const r = randomBytes(16);
+  return ts + Array.from(r, (b) => B32[b % 32]).join('');
+}
+
+export const art = (id: string) => ({ pk: `ART#${id}`, sk: 'META' });
+export const slugKey = (slug: string) => ({ pk: `SLUG#${slug}`, sk: 'SLUG' });
+export const seriesKey = (id: string) => ({ pk: `SERIES#${id}`, sk: 'META' });
+export const userKey = (sub: string) => ({ pk: `USER#${sub}`, sk: 'PROFILE' });
+export const subKey = (id: string) => ({ pk: `SUB#${id}`, sk: 'META' });
+
+export const hashVisitor = (id: string, salt: string): string =>
+  createHash('sha256').update(`${salt}:${id}`).digest('hex');
