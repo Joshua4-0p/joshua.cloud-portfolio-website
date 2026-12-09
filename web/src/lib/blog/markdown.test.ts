@@ -33,7 +33,20 @@ describe('renderArticle', () => {
         '[x](data:text/html,<script>alert(1)</script>)',
       ].join('\n\n'),
     );
-    for (const bad of ['<script', 'onerror', 'javascript:', '<iframe', 'data:text/html']) expect(h).not.toContain(bad);
+    for (const bad of ['<script', 'javascript:', '<iframe', 'data:text/html']) expect(h).not.toContain(bad);
+    const d = new DOMParser().parseFromString(h, 'text/html');
+    expect(d.querySelectorAll('script,iframe,[onerror],img[src]').length).toBe(0);
+    expect(h).toContain('&#x3C;script>alert(1)&#x3C;/script>');
+  });
+  it('raw HTML shows as text, block and inline', () => {
+    expect(renderArticle('<div>hi</div>')).toContain('&#x3C;div>hi&#x3C;/div>');
+    const h = renderArticle('a <b onclick=x>bold</b> c');
+    expect(h).toContain('&#x3C;b onclick=x>');
+    expect(new DOMParser().parseFromString(h, 'text/html').querySelector('b')).toBeNull();
+  });
+  it('raw anchor id/name are dropped', () => {
+    const h = renderArticle('<a id="x" name="y">t</a>');
+    expect(new DOMParser().parseFromString(h, 'text/html').querySelector('[id],[name]')).toBeNull();
   });
   it('only https images', () => expect(renderArticle('![x](http://a/b.png)')).not.toContain('src='));
 });
@@ -41,7 +54,9 @@ describe('renderArticle', () => {
 describe('renderComment', () => {
   it('drops images, headings and raw HTML', () => {
     const h = renderComment('# Title\n\n![x](https://a/b.png)\n\n<b onclick=x>hi</b> <script>alert(1)</script>');
-    expect(h).not.toMatch(/<h1|<img|<b |<script|onclick/);
+    expect(h).not.toMatch(/<h1|<img|<b |<script/);
+    expect(h).toContain('&#x3C;script>alert(1)&#x3C;/script>');
+    expect(h).toContain('&#x3C;b onclick=x>');
   });
   it('link rel', () => expect(renderComment('[x](https://example.com)')).toContain('rel="nofollow ugc noopener"'));
   it('keeps basic formatting', () => expect(renderComment('**a** `b`')).toContain('<strong>a</strong> <code>b</code>'));

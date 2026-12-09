@@ -29,6 +29,16 @@ const remarkMark: Plugin<[], MdRoot> = () => tree => {
   });
 };
 
+// Raw HTML is shown as visible (escaped) text, never rendered. Block html becomes a paragraph.
+const remarkHtmlAsText: Plugin<[], MdRoot> = () => tree => {
+  visit(tree, 'html', (node, index, parent: Parent | undefined) => {
+    if (!parent || index === undefined) return;
+    const text = { type: 'text' as const, value: node.value };
+    const flow = ['root', 'blockquote', 'listItem'].includes(parent.type);
+    parent.children.splice(index, 1, (flow ? { type: 'paragraph', children: [text] } : text) as Parent['children'][number]);
+  });
+};
+
 const isExternal = (h: unknown) => typeof h === 'string' && /^https?:\/\//i.test(h);
 const rehypeLinkRel = (rel: string, blank: boolean): Plugin<[], HRoot> => () => tree => {
   visit(tree, 'element', (el: Element) => {
@@ -48,7 +58,6 @@ const articleSchema: Schema = {
     span: [...(attrs.span ?? []), ['className', /^hljs(-[\w-]+)*$/]],
   },
   protocols: { ...defaultSchema.protocols, src: ['https'] },
-  clobberPrefix: '', // keep heading ids as plain slugs
 };
 
 const commentSchema: Schema = {
@@ -58,7 +67,7 @@ const commentSchema: Schema = {
 };
 
 const article = unified()
-  .use(remarkParse).use(remarkGfm).use(remarkMark)
+  .use(remarkParse).use(remarkGfm).use(remarkMark).use(remarkHtmlAsText)
   .use(remarkRehype, { allowDangerousHtml: false })
   .use(rehypeSanitize, articleSchema)
   .use(rehypeSlug)
@@ -68,7 +77,7 @@ const article = unified()
   .use(rehypeStringify);
 
 const comment = unified()
-  .use(remarkParse).use(remarkGfm)
+  .use(remarkParse).use(remarkGfm).use(remarkHtmlAsText)
   .use(remarkRehype, { allowDangerousHtml: false })
   .use(rehypeSanitize, commentSchema)
   .use(rehypeLinkRel('nofollow ugc noopener', false))
