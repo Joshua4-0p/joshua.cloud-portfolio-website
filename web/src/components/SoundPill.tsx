@@ -11,9 +11,9 @@ export function soundOnFirstHit() {
 export const useSoundOn = () => useSyncExternalStore(audio.subscribe, audio.isOn, () => false);
 
 /** Restores a remembered "sound on" choice. The AudioContext itself is only created on the next gesture. */
-export function useRestoreSound() {
+export function useRestoreSound(enabled = true) {
   useEffect(() => {
-    if (!loadSound() || audio.isOn()) return;
+    if (!enabled || !loadSound() || audio.isOn()) return;
     const cleanup = () => { window.removeEventListener('click', arm); window.removeEventListener('keydown', arm); };
     // A gesture on the toggle itself is handled by the toggle; anything else re-arms the remembered choice.
     function arm(e: Event) {
@@ -23,7 +23,7 @@ export function useRestoreSound() {
     window.addEventListener('click', arm);
     window.addEventListener('keydown', arm);
     return cleanup;
-  }, []);
+  }, [enabled]);
 }
 
 /**
@@ -53,6 +53,7 @@ function useUiSounds(enabled: boolean) {
 
 export default function SoundPill({ variant = 'floating' }: { variant?: 'floating' | 'inline' }) {
   const on = useSoundOn();
+  useRestoreSound(variant === 'floating');
   useUiSounds(variant === 'floating'); // the floating pill is mounted once per page, so it owns the delegated listener
   const toggle = () => { const next = !audio.isOn(); audio.setOn(next, true); saveSound(next); };
   const bars = (

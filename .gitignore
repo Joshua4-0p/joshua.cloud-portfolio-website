@@ -17,3 +17,6 @@ cdk.out/
 
 # Local-only list of exact never-publish strings
 .pii-local.txt
+
+# Owner console screenshots
+docs/submission/screenshots/*console-aws*

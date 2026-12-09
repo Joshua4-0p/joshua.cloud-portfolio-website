@@ -11,7 +11,7 @@ export const metadata: Metadata = {
   title: 'How this site is built — Tiaya Fotseu Josue',
   description: 'Architecture of the Talking Drum portfolio: Next.js static export on AWS Amplify Hosting, and a Drum Telegraph on API Gateway, Lambda, DynamoDB and SNS, built with AWS CDK.',
   alternates: { canonical: '/how-it-works/' },
-  openGraph: { type: 'website', siteName: 'Joshua.Cloud', images: [{ url: '/og.png', width: 1200, height: 630 }], url: 'https://main.d2edrxdeaouf1j.amplifyapp.com/how-it-works/', title: 'How this site is built — Tiaya Fotseu Josue' },
+  openGraph: { type: 'website', siteName: 'Joshua.Cloud', images: [{ url: '/og.png', width: 1200, height: 630 }], url: '/how-it-works/', title: 'How this site is built — Tiaya Fotseu Josue' },
 };
 
 // Read at build time and inlined, so the diagram's text is in the HTML. Same file is docs/architecture.svg.

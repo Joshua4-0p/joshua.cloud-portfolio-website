@@ -341,3 +341,6 @@ export const CULTURAL_FRAMING = 'inspired by the talking-drum and slit-drum trad
 export const LAST_UPDATED = '7 Dec 2026';
 // Live Amplify URL (Task 4 sets it; also used by canonical, OG, sitemap).
 export const SITE_URL = 'https://main.d2edrxdeaouf1j.amplifyapp.com';
+
+export const HOME_TITLE = `${profile.name} — Cloud & DevOps Engineer`;
+export const HOME_DESCRIPTION = `${profile.name}: Cloud & DevOps Engineer and Serverless Developer in Buea, Cameroon. ${profile.tagline} Play the talking drum — your rhythm travels through Amazon SNS.`;

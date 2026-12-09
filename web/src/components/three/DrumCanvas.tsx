@@ -32,7 +32,6 @@ export default function DrumCanvas({ variant, className = '' }: { variant: Varia
 
   return (
     <div ref={box} className={`drum-canvas relative aspect-[16/10] ${className}`}>
-      {/* eslint-disable-next-line @next/next/no-img-element -- static export, pre-sized poster */}
       <img
         src="/images/drum-poster.webp"
         alt="A carved two-tone slit drum under warm stage lights"

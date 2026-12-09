@@ -29,3 +29,25 @@ test('on a phone the architecture diagram scrolls instead of shrinking its text'
   await page.goto('/how-it-works/');
   expect((await page.locator('svg[role="img"]').first().boundingBox())!.width).toBeGreaterThanOrEqual(720);
 });
+
+const meta = (page: import('@playwright/test').Page, sel: string) => page.locator(sel).first().getAttribute('content');
+const canonical = (page: import('@playwright/test').Page) => page.locator('link[rel="canonical"]');
+
+test('per-page canonical and social tags do not leak from the layout', async ({ page }) => {
+  await page.goto('/');
+  await expect(canonical(page)).toHaveAttribute('href', /\/$/);
+  expect(await meta(page, 'meta[property="og:url"]')).toMatch(/\/$/);
+  const homeTwitter = await meta(page, 'meta[name="twitter:title"]');
+  expect(homeTwitter).toContain('Cloud & DevOps Engineer');
+  expect(await meta(page, 'meta[name="twitter:image"]')).toContain('/og.png');
+
+  await page.goto('/how-it-works/');
+  await expect(canonical(page)).toHaveAttribute('href', /\/how-it-works\/$/);
+  expect(await meta(page, 'meta[property="og:url"]')).toMatch(/\/how-it-works\/$/);
+  const t = await meta(page, 'meta[name="twitter:title"]');
+  if (t) expect(t).not.toBe(homeTwitter);
+
+  await page.goto('/nope/');
+  const links = await canonical(page).evaluateAll((els) => els.map((e) => e.getAttribute('href')));
+  for (const h of links) expect(h).not.toMatch(/^https?:\/\/[^/]+\/?$/);
+});

@@ -7,7 +7,7 @@ import { getCount, sendPhrase } from '@/lib/telegraph';
 import { loadDecoded, saveDecoded } from '@/lib/storage';
 import { audio } from '@/lib/audio';
 import { Rhythms } from '../LiveCounter';
-import SoundPill, { soundOnFirstHit, useRestoreSound, useSoundOn } from '../SoundPill';
+import SoundPill, { soundOnFirstHit, useSoundOn } from '../SoundPill';
 import DrumCanvas from '../three/DrumCanvas';
 import Pads from './Pads';
 import MessageCard from './MessageCard';
@@ -37,7 +37,6 @@ export default function DrumSection({ initialMode = 'normal' }: { initialMode?: 
   const idleTimer = useRef(0);
   useEffect(() => () => window.clearTimeout(idleTimer.current), []);
   const soundSupported = useSyncExternalStore(noop, audio.isSupported, () => true);
-  useRestoreSound();
   const soundOn = useSoundOn();
 
   useEffect(() => {
@@ -71,6 +70,8 @@ export default function DrumSection({ initialMode = 'normal' }: { initialMode?: 
     if (stageAnnounced.current) { stageAnnounced.current = false; return; } // the secret phrase already announced both
     setAnnounce(state.stage ? 'Stage Mode on — all 8 messages are in "Read the messages".' : 'Stage Mode off.');
   }, [state.stage]);
+
+  useEffect(() => () => { delete document.documentElement.dataset.stage; }, []);
 
   // Stage Mode groove: plays while in stage with sound on; follows the sound toggle both ways.
   useEffect(() => {
