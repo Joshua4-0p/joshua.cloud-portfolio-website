@@ -449,7 +449,7 @@ Poll `aws amplify get-job … --query job.summary.status` until `SUCCEED` (≈ 3
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Add a blog to the portfolio, in the portfolio's own look, as one module. Josue writes, imports, illustrates, autosaves and publishes from `/admin/` without code changes. Readers search, filter, read series, like, comment in threads and share. Subscribers get category-matched browser and email notifications.
+**Goal:** Add a blog to the portfolio, in the portfolio's own look, as one module. Josue writes, imports, illustrates, autosaves and publishes from a separate, unlinked admin site without code changes. Readers search, filter, read series, like, comment in threads and share. Subscribers get category-matched browser and email notifications.
 
 **Architecture:** Same Next.js 16 static export on Amplify. Publishing writes to a new DynamoDB table and starts an Amplify rebuild, which fetches `GET /blog/export` and pre-renders `/blog/**` (≈4 min to live). Everything live (counts, likes, comments, accounts, admin, autosave) calls a new HTTP API `blog-api` (Cognito JWT authorizer) backed by Lambdas in a new CDK stack `BlogStack`. Images go to a private S3 bucket behind CloudFront via presigned POST. Notifications go through SQS → a worker → Web Push, and → SES after Phase 9.
 
@@ -464,13 +464,15 @@ Poll `aws amplify get-job … --query job.summary.status` until `SUCCEED` (≈ 3
 
 - Work on local `main`. Commit after each task. **Push to `origin main` only at the end of a phase, after its reviewer approves** (Amplify auto-deploys every push).
 - From Task 16 on, every Amplify build needs `NEXT_PUBLIC_BLOG_API` set on the Amplify app. Set it before the Phase 5 push.
-- Owner actions (design §13) are flagged **OWNER** in the steps. Stop and ask; never fake them.
+- Owner actions (design §13) are flagged **OWNER** in the steps; never fake them. The agent finishes all of its own work in the phase first. At the end of the phase (after the push) it gives the owner **one numbered list of every OWNER action in that phase, each with click-by-click steps**, and waits for them. Only an action that blocks the rest of the phase is asked for on the spot.
+- **The admin site's address is never written to the repo** (the repo is public). Its URL, Amplify app ID, admin API URL and admin client ID live only in AWS (Amplify env vars, stack outputs) and are passed to CDK at deploy as `-c adminUrl=…` (never saved to `cdk.context.json`). `urls.md` says `ADMIN: not recorded here`.
 - Record every new output in `docs/submission/urls.md`: `BLOG_API_URL`, `MEDIA_CDN`, `MEDIA_BUCKET`, `USER_POOL_ID`, `COGNITO_DOMAIN`, `COGNITO_CLIENT_ID`, `VAPID_PUBLIC_KEY`.
 - Phase 9 is **blocked** until the owner says the domain is bought.
 
 ## Global Constraints (Part 2)
 
 - Blog uses the **exact** portfolio palette and fonts: ink `#0B0B0C` background, bone `#F2EDE4` text, copper `#C8743C` / copper-hi `#E8A06A` accents, ash `#8A8580`, signal `#4FD1C5` only for AWS-delivery states; Anton / Inter Tight / JetBrains Mono. No light reading mode, no new palette. Same Nav, Footer, SoundPill, motion (Lenis, `data-reveal`, nav sounds), all off under reduced motion. No 3D on blog pages.
+- **The admin is a separate site, never a route of the portfolio** (owner decision, 9 Dec 2026). It is a second Amplify app (same repo, same `web` folder, env `SITE_TARGET=admin`) on its own URL. `next.config.ts` sets `pageExtensions` to `['tsx','ts']` for the portfolio and `['admin.tsx','admin.ts']` for the admin, so admin pages are `*.admin.tsx` files the portfolio build never sees. The portfolio's HTML, JS, robots.txt, sitemap and headers contain no admin page, link, path or API URL. Admin calls go to a separate HTTP API (`blog-admin-api`) whose JWT authorizer accepts only the admin Cognito app client; the Lambda still checks the `admin` group. Admin pages carry `noindex, nofollow` and a neutral title.
 - No article content in git or source code. Articles live only in DynamoDB; the build reads them from `GET /blog/export`. Fixtures (`web/e2e/fixtures/blog.json`) are used only when `BLOG_FIXTURE=1` or when `AWS_BRANCH` is unset (local), and never ship.
 - On Amplify (`AWS_BRANCH` set) the build **fails** if `GET /blog/export` fails.
 - Every editable article field has a `draft` copy and a `published` copy. Autosave and "Save draft" write only `draft`. Public reads and the export read only `published`.
@@ -489,7 +491,7 @@ Poll `aws amplify get-job … --query job.summary.status` until `SUCCEED` (≈ 3
 ## Review Focus (Part 2)
 
 1. **Autosave race:** the owner keeps typing while a save is in flight, or a slow save returns after newer edits. Expected: the newer edits are saved next, the indicator never says "Saved" for text the server doesn't have, and nothing is lost. → Task 19 test `edits made during an in-flight save are sent next and not marked saved early`.
-2. **Authorization bypass:** a signed-in non-admin calls `/admin/*`; a user PATCHes or DELETEs someone else's comment; a preferences token for subscriber A is replayed against B. Expected: 403/404, no write. → Task 14 `non-admin JWT gets 403 on every admin route`, Task 28 `cannot edit or delete another user's comment`, Task 30 `token for one subscriber cannot read or change another`.
+2. **Authorization bypass:** a signed-in non-admin calls `/admin/*`; a valid portfolio-site token is sent to the admin API; a user PATCHes or DELETEs someone else's comment; a preferences token for subscriber A is replayed against B. Expected: 403/404, no write. → Task 14 `non-admin JWT gets 403 on every admin route`, Task 28 `cannot edit or delete another user's comment`, Task 30 `token for one subscriber cannot read or change another`.
 3. **Hostile content:** `<script>`, `onerror=`, `javascript:` links, raw HTML, or hostile YAML front matter (aliases, non-string fields) in an article, an uploaded `.md`, a comment or a profile field. Expected: rendered inert, or ignored. → Task 13 `XSS corpus renders inert`, Task 20 `hostile front matter is ignored safely`, Task 28 `comment renderer drops images, headings and raw HTML`.
 4. **Empty and changing taxonomy/series:** zero published articles; a series whose middle part is unpublished; a category deleted while articles use it. Expected: the build succeeds; prev/next skip unpublished parts; deleting a used category is refused with the count. → Task 16 `build succeeds with zero articles`, Task 24 `series nav skips unpublished parts`, Task 14 `deleting a category in use returns 409 with count`.
 5. **Duplicate or premature notifications:** SQS retries, publish → unpublish → publish again, an update to a live article, a draft-only article. Expected: each subscriber is notified once per article and only after the page is live. → Task 32 `retried message notifies each subscriber once`, `republish does not notify again`, `waits until the page returns 200`.
@@ -534,7 +536,9 @@ web/
   src/lib/push.ts                    pushSupport(), subscribePush()
   src/app/blog/page.tsx  blog/[slug]/page.tsx  blog/series/[slug]/page.tsx  blog/category/[slug]/page.tsx
   src/app/blog/index.json/route.ts  blog/rss.xml/route.ts  sitemap.ts (replaces public/sitemap.xml)
-  src/app/admin/page.tsx  admin/edit/page.tsx  account/page.tsx  subscribe/manage/page.tsx  privacy/page.tsx
+  src/app/account/page.tsx  subscribe/manage/page.tsx  privacy/page.tsx
+  src/app/layout.admin.tsx  page.admin.tsx  edit/page.admin.tsx     admin site only (SITE_TARGET=admin)
+  next.config.ts                     pageExtensions chosen by SITE_TARGET
   src/app/blog/article.css           prose + code highlight theme from palette tokens
   src/components/blog/*              ArticleBody, ArticleCard, BlogIndex, LiveCounts, SeriesBox, EngagementBar,
                                      ShareMenu, LikeButton, LikersList, ProfileCard, ProfileForm, SignInButton,
@@ -557,8 +561,8 @@ web/
 - Modify: `infra/bin/app.ts`, `infra/lib/talking-drum-stack.ts` (add `CfnOutput OpsAlertsArn` with `exportName: 'OpsAlertsArn'`), `infra/package.json`, `docs/submission/urls.md`
 
 **Interfaces:**
-- Produces `BlogStack` (context: `siteUrl`, optional `googleClientId`, `amplifyAppId` default `d2edrxdeaouf1j`). Public fields: `table: ddb.Table`, `api: apigw.HttpApi`, `authorizer: HttpJwtAuthorizer`, `mediaBucket: s3.Bucket`, `mediaCdn: cloudfront.Distribution`, `userPool: cognito.UserPool`, `client: cognito.UserPoolClient`. Helper method `addRoutes(fn: lambda.IFunction, routes: { method: apigw.HttpMethod; path: string; auth: boolean }[]): void`, used by later tasks.
-- Outputs: `BlogApiUrl`, `MediaCdnDomain`, `MediaBucketName`, `UserPoolId`, `UserPoolClientId`, `CognitoDomain`.
+- Produces `BlogStack` (context: `siteUrl`, `adminUrl` (required at deploy; tests use `https://admin.example.net`), optional `googleClientId`, `amplifyAppId` default `d2edrxdeaouf1j`). Public fields: `table: ddb.Table`, `api: apigw.HttpApi` (portfolio, CORS `siteUrl` + `http://localhost:3000`), `adminApi: apigw.HttpApi` (`blog-admin-api`, CORS `adminUrl` + `http://localhost:3001` only), `authorizer: HttpJwtAuthorizer` (audience: site client), `adminAuthorizer: HttpJwtAuthorizer` (audience: admin client), `adminClient: cognito.UserPoolClient`, `mediaBucket: s3.Bucket`, `mediaCdn: cloudfront.Distribution`, `userPool: cognito.UserPool`, `client: cognito.UserPoolClient`. Helper method `addRoutes(fn: lambda.IFunction, routes: { method: apigw.HttpMethod; path: string; auth: 'none' | 'user' }[]): void` (portfolio API) and `addAdminRoutes(fn, routes: { method; path }[]): void` (admin API, always `adminAuthorizer`), used by later tasks.
+- Outputs: `BlogApiUrl`, `MediaCdnDomain`, `MediaBucketName`, `UserPoolId`, `UserPoolClientId`, `CognitoDomain`, plus `AdminApiUrl`, `AdminClientId` (read from the stack, not copied into the repo).
 - `http.ts`:
   - `json(status: number, body: unknown, headers?: Record<string,string>): APIGatewayProxyResultV2`
   - `parseJson<T>(event, maxBytes: number): T | null`
@@ -572,9 +576,11 @@ web/
 
 - [ ] **Step 1: Failing tests.** `blog-stack.test.ts` (context `{ siteUrl: 'https://example.com', googleClientId: 'g-id' }`):
   - `table is on-demand with PITR, TTL 'ttl', GSI1 and GSI2`: `BillingMode: 'PAY_PER_REQUEST'`, `PointInTimeRecoverySpecification.PointInTimeRecoveryEnabled: true`, `TimeToLiveSpecification.AttributeName: 'ttl'`, GSIs named `GSI1`, `GSI2`.
-  - `media bucket blocks public access and is reachable only through CloudFront OAC`: `PublicAccessBlockConfiguration` all true; one `AWS::CloudFront::OriginAccessControl`; bucket CORS allows `POST` from `https://example.com` and `http://localhost:3000`.
-  - `user pool is Essentials with an admin group and a Google IdP`: `UserPoolTier: 'ESSENTIALS'`; `AWS::Cognito::UserPoolGroup` `GroupName: 'admin'`; `AWS::Cognito::UserPoolIdentityProvider` `ProviderName: 'Google'`, `AuthorizeScopes: 'openid email profile'`; client `AllowedOAuthFlows: ['code']`, `GenerateSecret: false`, `CallbackURLs` include `https://example.com/account/` and `http://localhost:3000/account/`.
-  - `api CORS allows if-match and exposes etag`: `AllowHeaders` contains `if-match`, `authorization`, `content-type`; `ExposeHeaders: ['etag']`.
+  - `media bucket blocks public access and is reachable only through CloudFront OAC`: `PublicAccessBlockConfiguration` all true; one `AWS::CloudFront::OriginAccessControl`; bucket CORS allows `POST` only from `https://admin.example.net` and `http://localhost:3001` (uploads happen only on the admin site).
+  - `user pool is Essentials with an admin group and a Google IdP`: `UserPoolTier: 'ESSENTIALS'`; `AWS::Cognito::UserPoolGroup` `GroupName: 'admin'`; `AWS::Cognito::UserPoolIdentityProvider` `ProviderName: 'Google'`, `AuthorizeScopes: 'openid email profile'`; client `AllowedOAuthFlows: ['code']`, `GenerateSecret: false`, `CallbackURLs` include `https://example.com/account/` and `http://localhost:3000/account/`; a second client (the admin client) has `CallbackURLs` exactly `['https://admin.example.net/', 'http://localhost:3001/']`, Google only.
+  - `admin API CORS allows if-match and exposes etag`: on `blog-admin-api`, `AllowOrigins` is exactly `['https://admin.example.net', 'http://localhost:3001']`, `AllowHeaders` contains `if-match`, `authorization`, `content-type`; `ExposeHeaders: ['etag']`.
+  - `admin URL never reaches the portfolio API`: the portfolio API's `AllowOrigins` does not contain `https://admin.example.net`.
+  - `each authorizer accepts only its own client`: two `AWS::ApiGatewayV2::Authorizer`, each `JwtConfiguration.Audience` a single, different client.
   - `no Google IdP when googleClientId is absent` (a second stack without it).
   - `http.test.ts`: `claims reads groups from string or array`; `parseJson rejects bodies over maxBytes and non-JSON`; `isAdmin false without admin group`.
 - [ ] **Step 2:** `cd infra && npm test` → FAIL.
@@ -583,12 +589,12 @@ web/
   - Google IdP only when `googleClientId` is in context. Its secret is `SecretValue.secretsManager('blog/google-client-secret')`; attribute mapping email, name (`fullname`), picture.
   - App client: `supportedIdentityProviders` = Google only (COGNITO is added in Task 29); refresh-token rotation on; scopes openid/email/profile.
   - Table and bucket `RETAIN`; bucket SSE-S3. CloudFront: HTTPS only, caching optimised.
-  - `HttpJwtAuthorizer`: issuer `https://cognito-idp.us-east-1.amazonaws.com/<poolId>`, audience `[clientId]`.
-  - Stage throttling 10/50.
+  - Two `HttpJwtAuthorizer`s, issuer `https://cognito-idp.us-east-1.amazonaws.com/<poolId>`: `authorizer` audience `[client]`, `adminAuthorizer` audience `[adminClient]`.
+  - Stage throttling 10/50 on both APIs.
   - `bin/app.ts` adds `new BlogStack(app, 'BlogStack', { env })`.
-- [ ] **Step 4:** `npm test` → PASS; `npx cdk synth -c siteUrl=$SITE_URL -c opsEmail=… -c budgetEmail=…` succeeds.
-- [ ] **Step 5:** Deploy both stacks (no Google yet); record the outputs in `urls.md`.
-- [ ] **Step 6: OWNER — Google OAuth client.** Give the owner:
+- [ ] **Step 4:** `npm test` → PASS; `npx cdk synth -c siteUrl=$SITE_URL -c adminUrl=<admin URL> -c opsEmail=… -c budgetEmail=…` succeeds. Until the admin Amplify app exists (Task 17), deploy with `-c adminUrl=http://localhost:3001`.
+- [ ] **Step 5:** Deploy both stacks; record the portfolio outputs in `urls.md` (admin outputs stay out of the repo).
+- [ ] **Step 6: OWNER — Google OAuth client** (owner reported this done on 9 Dec 2026, before the stack existed). The agent checks that the secret `blog/google-client-secret` exists in us-east-1 and asks the owner for the client ID if it isn't already in hand. Because the Cognito domain only exists after Step 5, the agent then gives the owner the exact redirect URI below to add or correct in the Google client (a one-field change). This is asked on the spot because Step 7 depends on it. Otherwise give the owner:
   - the authorised redirect URI `https://<CognitoDomain>/oauth2/idpresponse`;
   - the JavaScript origins `$SITE_URL` and `http://localhost:3000`.
 
@@ -709,8 +715,8 @@ web/
   - `deleting a category in use returns 409 with count` (`{ error: 'conflict', inUse: 2 }`).
   - `series reorder renumbers positions in one transaction`.
   - `body over 256 KB is rejected before any DB call`.
-- [ ] **Step 2:** FAIL → implement → `npm test` PASS. Stack test `blog-admin amplify permissions are scoped to the app branch` → PASS.
-- [ ] **Step 3:** Deploy; a non-admin token on `GET $BLOG_API_URL/admin/articles` → 403. Commit `feat(blog-api): admin articles, drafts, publish/unpublish, series, taxonomy`.
+- [ ] **Step 2:** FAIL → implement → `npm test` PASS. Stack tests `blog-admin amplify permissions are scoped to the app branch` and `every /admin route is on blog-admin-api with the admin authorizer, and the portfolio API has no /admin route` → PASS.
+- [ ] **Step 3:** Deploy; `GET $BLOG_API_URL/admin/articles` → 404 (no such route on the portfolio API); a portfolio-site token on the admin API → 401; an admin-client token for a non-admin → 403. Commit `feat(blog-api): admin articles, drafts, publish/unpublish, series, taxonomy`.
 
 ### Task 15: Images — presigned upload and "Copy to my storage"
 
@@ -744,7 +750,7 @@ web/
   - `form-action` + `https://<CognitoDomain>`;
   - `script-src` + `'wasm-unsafe-eval'`;
   - add `worker-src 'self'`;
-  - new pattern `admin/**` with header `X-Robots-Tag: noindex`.
+  - nothing admin-specific: `customHttp.yml` is shared by both Amplify apps and must not name the admin. Admin `connect-src` needs the admin API host, so add the `*.execute-api.us-east-1.amazonaws.com` wildcard instead of either API's exact host.
 
   Commit `feat(blog): S3 image upload and import`.
 
@@ -789,11 +795,11 @@ web/
 
 ### Task 17: Sign-in and the admin shell
 
-**Spec:** design §8.1 (`/admin/`, `/account/`), §8.6 (first bullet), §10 (authZ).
+**Spec:** design §8.1 (`/admin/`, `/account/`), §8.6 (first bullet), §10 (authZ), §16 (admin on its own site).
 
 **Files:**
-- Create: `web/src/lib/auth.ts`, `auth.test.ts`, `web/src/lib/blog/api.ts`, `api.test.ts`, `web/src/app/admin/page.tsx`, `web/src/app/account/page.tsx`, `web/src/components/admin/{AdminShell,ArticleList,BuildStatus}.tsx`, `web/e2e/blog-admin.spec.ts`
-- Modify: `web/package.json` (`oidc-client-ts`), `web/public/robots.txt` (`Disallow: /admin/`, `Disallow: /account/`)
+- Create: `web/src/lib/auth.ts`, `auth.test.ts`, `web/src/lib/blog/api.ts`, `api.test.ts`, `web/src/app/layout.admin.tsx`, `web/src/app/page.admin.tsx`, `web/src/app/account/page.tsx`, `web/src/components/admin/{AdminShell,ArticleList,BuildStatus}.tsx`, `web/e2e/blog-admin.spec.ts`, `web/scripts/build-e2e-admin.mjs`
+- Modify: `web/next.config.ts` (`pageExtensions` by `SITE_TARGET`), `web/package.json` (`oidc-client-ts`; scripts `build:e2e:admin` → `out-admin/`, `e2e:admin`), `web/playwright.config.ts` (project `admin`: serves `out-admin` on 4322, runs `blog-admin|blog-editor|blog-autosave|blog-upload|blog-subscribers` specs), `web/scripts/fetch-blog.mjs` and the Pagefind postbuild (both skip when `SITE_TARGET=admin`), `web/public/robots.txt` (`Disallow: /account/` only; no admin line)
 
 **Interfaces:**
 - `auth.ts`:
@@ -803,8 +809,10 @@ web/
   - `getAccessToken(): Promise<string | null>` (silent refresh)
   - `currentUser(): Promise<{ sub: string; email?: string; name?: string; picture?: string; groups: string[] } | null>`
   - `onAuthChange(cb: () => void): () => void`
-  - Config: `NEXT_PUBLIC_COGNITO_DOMAIN`, `NEXT_PUBLIC_COGNITO_CLIENT_ID`; redirect `${origin}/account/`.
+  - Config: `NEXT_PUBLIC_COGNITO_DOMAIN`, `NEXT_PUBLIC_COGNITO_CLIENT_ID` (each Amplify app has its own client ID); redirect `${origin}/account/` on the portfolio, `${origin}/` on the admin (`NEXT_PUBLIC_SITE_TARGET`).
+- `api.ts` base URL: `NEXT_PUBLIC_BLOG_API` on the portfolio; the admin app sets the same variable to the admin API URL.
 - `api.ts`: `blogApi<T>(path: string, init?: RequestInit & { auth?: boolean; ifMatch?: number; timeoutMs?: number }): Promise<{ ok: true; data: T; etag?: string } | { ok: false; status: number; error: string; body?: unknown }>`. Never throws; a network error → `{ ok: false, status: 0, error: 'network' }`.
+- Admin site routes: `/` (article list, also the sign-in callback) and `/edit/?id=` (Task 18). `layout.admin.tsx` uses the portfolio fonts and tokens, `robots: { index: false, follow: false }`, and the neutral title `Studio`.
 - `AdminShell`: sidebar from a `SECTIONS` array (Articles · Series · Categories & tags · Subscribers, the last disabled until Task 33), so later modules append entries. Non-admin → "Not authorised" + sign out. Signed out → "Sign in with Google".
 - `ArticleList`:
   - tabs *Drafts / Published / Unpublished*;
@@ -820,8 +828,15 @@ web/
     - `non-admin sees Not authorised and no admin data is requested`.
     - `admin sees drafts and published tabs with badges`.
     - `build status shows Building then Live`.
+  - Build separation checks (script `web/scripts/check-admin-split.mjs`, run in `npm run pii`):
+    - `portfolio build contains no admin code`: `out/` has no `edit/` folder, and no file in `out/` contains `AdminShell`, `Upload Markdown`, `/admin/articles` or the admin API host.
+    - `admin build contains no portfolio pages`: `out-admin/` has no `blog/`, `how-it-works/` or `sitemap.xml`.
 - [ ] **Step 2:** FAIL → implement → PASS.
-- [ ] **Step 3: OWNER** signs in once (live after the Phase 5 push, or on `localhost:3000`). The agent then runs `aws cognito-idp admin-add-user-to-group --user-pool-id $USER_POOL_ID --username <Google_… from list-users> --group-name admin`. Commit `feat(admin): Cognito sign-in, admin shell, article list`.
+- [ ] **Step 3: Create the admin Amplify app** (agent). Same pattern as Task 4 Step 5, with a neutral app name (not "admin"):
+  - `aws amplify create-app --name drum-studio --platform WEB --repository <repo> --access-token "$(gh auth token)" --custom-rules '[{"source":"/<*>","target":"/index.html","status":"404-200"}]'`, with env `AMPLIFY_MONOREPO_APP_ROOT=web`, `SITE_TARGET=admin`, `NEXT_PUBLIC_SITE_TARGET=admin`, `NEXT_PUBLIC_BLOG_API=<AdminApiUrl>`, `NEXT_PUBLIC_COGNITO_DOMAIN`, `NEXT_PUBLIC_COGNITO_CLIENT_ID=<AdminClientId>`, `NEXT_PUBLIC_MEDIA_CDN`;
+  - `create-branch main --enable-auto-build`; redeploy `BlogStack` with `-c adminUrl=https://main.<adminAppId>.amplifyapp.com` so the admin client callback and CORS match.
+  - Tell the owner the admin URL in chat only.
+- [ ] **Step 4:** Commit `feat(admin): separate admin site, Cognito sign-in, admin shell, article list`. Making the owner an admin happens in the Phase 5 owner list (Task 21).
 
 ### Task 18: The editor — fields, toolbar, preview, images, tags, series, actions
 
@@ -959,7 +974,12 @@ web/
 ### Task 21: Phase 5 live verification and gate
 
 - [ ] **Step 1:** Run `cd infra && npm test`, then `cd web && npm test && npm run build:e2e && npm run e2e && npm run e2e:reduced && npm run pii` → all PASS.
-- [ ] **Step 2:** Push `main`; wait for Amplify `SUCCEED`. **OWNER** signs in at `/admin/` (Task 17 Step 3 if not done yet).
+- [ ] **Step 2:** Push `main`; wait for `SUCCEED` on **both** Amplify apps. Check that `$SITE_URL/admin/` returns the portfolio 404 page.
+- [ ] **Step 2b: Phase 5 owner list.** Give the owner, in one message, numbered with click-by-click steps:
+  1. Open the admin URL (sent in chat) and sign in once with Google. Then the agent runs `aws cognito-idp admin-add-user-to-group --user-pool-id $USER_POOL_ID --username <Google_… from list-users> --group-name admin`, and the owner signs out and in again.
+  2. Turn on Google 2-Step Verification (or a passkey) on that Google account, because it is now the only key to the admin.
+  3. Do the live check in Step 3 together.
+  4. After the agent runs the export in Step 4: upload the files, click "Copy to my storage", review each draft and publish when ready.
 - [ ] **Step 3: Live, with the owner:**
   1. Write a test article with two images and a code block.
   2. Close the tab mid-sentence and reopen; the text is restored.
@@ -972,7 +992,8 @@ web/
   - design §5–§8.5, §10;
   - Review Focus 1–3;
   - IAM scope of blog-admin (S3 prefix, Amplify branch);
-  - no CSP violations on `/admin/edit/`.
+  - no CSP violations on the admin `/edit/` page;
+  - the admin split: nothing in the live portfolio (HTML, JS, robots.txt, sitemap, headers) points to the admin.
 
 ---
 
@@ -1385,6 +1406,7 @@ web/
   - `notify emails only confirmed email channels`.
   - `subscribe with email creates pending and sends exactly one confirmation`.
 - [ ] **Step 5:** Implement. Set `EMAIL_ENABLED=true`, Cognito `fromEmail: no-reply@<domain>`, and the Amplify env `NEXT_PUBLIC_EMAIL_ENABLED=true`.
+- [ ] **Step 5b: Admin subdomain.** The **OWNER** picks a subdomain name that does not say admin (the agent suggests a few). Attach it to the admin Amplify app. Before choosing, the agent checks: that two Amplify apps can each hold a subdomain of one domain, and that the managed certificate is a wildcard, so the name doesn't appear in public certificate logs. If either check fails, use an ACM wildcard certificate `*.<domain>` as the admin app's custom certificate. Redeploy `BlogStack` with the new `adminUrl`.
 - [ ] **Step 6:** Update `SITE_URL`, CORS origins, Cognito callback URLs, Google OAuth origins and redirect (**OWNER**, Google Console), CSP, canonical, RSS, sitemap, `urls.md` and the canary URL. Deploy both stacks; push; `SUCCEED`.
 - [ ] **Step 7: Live:**
   - Email-code sign-in works for an unverified address.

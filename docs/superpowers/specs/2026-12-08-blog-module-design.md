@@ -384,3 +384,18 @@ Exact component breakdown, file names beyond those stated, CSS details within th
 | 10.4 | Backend authZ, admin-only article/subscriber management, own-profile/own-comment rules, no duplicate likes, private data, file validation, secure uploads, Markdown/HTML sanitising, XSS, no secrets in frontend | 7 (Auth column), 8.5, 10 | 5, 7, 8 |
 | 10.5 | Responsive, scalable, maintainable, secure, accessible, SEO, consistent design; pagination; loading/empty/success/error states | 7 (cursors), 8.1–8.3, 8.2 (states), 10, 11 | all |
 | 11 | Integrated, end-to-end, no mock data in the site, no admin exposure, no public drafts, no auto-publish on import, no consent-less notifications, no private-data exposure, persistence | 2.5, 4, 5.1, 8.4, 8.7, 9, 10 | all |
+
+## 16. Change after approval (owner, 9 Dec 2026): the admin is its own site
+
+The owner doesn't want the admin to be a predictable route like `/admin/`. Attackers look for that path first and then go after the login page.
+
+- **Separate Amplify app.** The admin is a second Amplify app built from the same repo and the same `web` folder, with `SITE_TARGET=admin`. Next `pageExtensions` keeps the two builds apart: admin pages are `*.admin.tsx`, so the portfolio build never contains them.
+- **Address.** Until the domain is bought, the admin lives at its own `amplifyapp.com` URL. After that, it moves to a subdomain whose name doesn't say "admin" (Phase 9).
+- **Nothing in the portfolio points to it.** The portfolio's HTML, JS, robots.txt, sitemap and headers contain no admin path, link or API URL.
+- **Separate API and sign-in.** Admin calls go to a separate HTTP API, `blog-admin-api`. Its JWT authorizer accepts only a separate admin Cognito app client, which is Google-only and calls back only to the admin URL. The Lambda still checks the `admin` group.
+- **Addresses stay out of git.** The repo is public, so the admin URL, admin app ID, admin API URL and admin client ID are never committed.
+- **This is an extra layer, not the main protection.** The main protection is unchanged:
+  - The admin has no password to guess, because sign-in is Google only. The owner's Google account (with 2-Step Verification) is the key.
+  - The server checks the admin group on every call.
+
+  Hiding the address only cuts down on automated scanning. Anyone who reads the public repo learns that an admin site exists, but not where it is.
