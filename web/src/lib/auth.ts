@@ -1,7 +1,7 @@
 // Cognito sign-in (auth code + PKCE) via oidc-client-ts. Browser only: nothing runs at import time.
 // Storage (spec §8.6): oidc-client-ts keeps the whole User (ID/access/refresh tokens) as one localStorage entry so the
 // session survives tabs and visits; Cognito refresh-token rotation is on. Tokens are written nowhere else.
-import { UserManager, WebStorageStateStore, type User } from 'oidc-client-ts';
+import { ErrorResponse, UserManager, WebStorageStateStore, type User } from 'oidc-client-ts';
 
 export const ISSUER = 'https://cognito-idp.us-east-1.amazonaws.com/us-east-1_PDZIZtYgE';
 const isAdminSite = () => process.env.NEXT_PUBLIC_SITE_TARGET === 'admin';
@@ -81,8 +81,10 @@ export async function getAccessToken(): Promise<string | null> {
     // One refresh at a time: with rotation, a second refresh with the same token would be refused.
     refreshing ??= m.signinSilent().finally(() => { refreshing = null; });
     return (await refreshing)?.access_token ?? null;
-  } catch {
-    try { await manager().removeUser(); } catch { /* storage unavailable */ }
+  } catch (e) {
+    // Only an OIDC error from the token endpoint (e.g. invalid_grant) ends the session. Network errors and timeouts
+    // keep the stored refresh token so the next call retries (offline autosave must not sign the owner out).
+    if (e instanceof ErrorResponse) try { await manager().removeUser(); } catch { /* storage unavailable */ }
     return null;
   }
 }

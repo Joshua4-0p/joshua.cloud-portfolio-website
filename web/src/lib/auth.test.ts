@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import { currentUser, ISSUER } from './auth';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { currentUser, getAccessToken, ISSUER } from './auth';
 
 const b64 = (o: object) => btoa(JSON.stringify(o)).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
 const jwt = (claims: object) => `${b64({ alg: 'none' })}.${b64(claims)}.sig`;
@@ -27,5 +27,29 @@ describe('auth', () => {
 
   it('currentUser is null when signed out', async () => {
     expect(await currentUser()).toBeNull();
+  });
+
+  describe('refresh failure', () => {
+    const KEY = `oidc.user:${ISSUER}:test-client`;
+    const expired = () => localStorage.setItem(KEY, JSON.stringify({
+      id_token: jwt({ sub: 'u1' }), access_token: jwt({ sub: 'u1', exp: 1 }), refresh_token: 'r',
+      token_type: 'Bearer', scope: 'openid', profile: { sub: 'u1' }, expires_at: 1,
+    }));
+
+    it('keeps the session through a network error so a later call can retry', async () => {
+      expired();
+      vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+      expect(await getAccessToken()).toBeNull();
+      expect(localStorage.getItem(KEY)).not.toBeNull();
+      vi.unstubAllGlobals();
+    });
+
+    it('signs out when the token endpoint refuses the refresh token', async () => {
+      expired();
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"error":"invalid_grant"}', { status: 400, headers: { 'content-type': 'application/json' } })));
+      expect(await getAccessToken()).toBeNull();
+      expect(localStorage.getItem(KEY)).toBeNull();
+      vi.unstubAllGlobals();
+    });
   });
 });
