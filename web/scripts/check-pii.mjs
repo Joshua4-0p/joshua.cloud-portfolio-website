@@ -28,9 +28,13 @@ const exact = existsSync(local)
 
 const TEXT = /\.(tsx?|jsx?|mjs|css|html?|json|txt|xml|md|svg|webmanifest)$/i;
 const hits = [];
+// Blog articles are the owner's published writing (the editor warns about PII at publish), not site copy.
+// rules.ts mirrors these patterns for that warning, and its test feeds them sample hits: like this script, not data.
+const SKIP = ['out/blog', 'out/pagefind', 'src/lib/blog/rules.ts', 'src/lib/blog/rules.test.ts'].map((d) => path.join(root, d));
 function walk(dir) {
   for (const name of readdirSync(dir)) {
     const p = path.join(dir, name);
+    if (SKIP.includes(p)) continue;
     if (statSync(p).isDirectory()) walk(p);
     else if (TEXT.test(name)) scan(p);
   }

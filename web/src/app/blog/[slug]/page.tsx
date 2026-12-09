@@ -1,0 +1,84 @@
+import type { Metadata } from 'next';
+import Link from 'next/link';
+import { profile } from '@/content/site';
+import { EMPTY_SLUG, formatDate, getArticle, loadBlog } from '@/lib/blog/data';
+import { renderArticle } from '@/lib/blog/markdown';
+import ArticleBody from '@/components/blog/ArticleBody';
+import ArticleGone from '@/components/blog/ArticleGone';
+
+// Static export: only the slugs in .blog/blog.json exist; `output: 'export'` needs at least one param.
+export const dynamicParams = false;
+export function generateStaticParams() {
+  const slugs = loadBlog().articles.map((a) => ({ slug: a.slug }));
+  return slugs.length ? slugs : [{ slug: EMPTY_SLUG }];
+}
+
+export async function generateMetadata({ params }: PageProps<'/blog/[slug]'>): Promise<Metadata> {
+  const { slug } = await params;
+  const a = getArticle(slug);
+  const url = `/blog/${slug}/`;
+  if (!a) {
+    const title = 'Nothing here yet';
+    return { title, robots: { index: false }, alternates: { canonical: url }, openGraph: { type: 'website', url, title, images: ['/og.png'] } };
+  }
+  const title = `${a.title} — ${profile.shortName}`;
+  const image = a.coverImage ?? '/og.png';
+  return {
+    title,
+    description: a.description,
+    alternates: { canonical: url },
+    openGraph: {
+      type: 'article', url, title, description: a.description, siteName: 'Joshua.Cloud', images: [image],
+      publishedTime: a.date, authors: [profile.name], tags: a.tags,
+    },
+    twitter: { card: 'summary_large_image', title, description: a.description, images: [image] },
+  };
+}
+
+export default async function ArticlePage({ params }: PageProps<'/blog/[slug]'>) {
+  const { slug } = await params;
+  const a = getArticle(slug);
+  if (!a) {
+    return (
+      <div className="py-24 text-center">
+        <h1 className="font-display text-[clamp(48px,9vw,120px)]">Nothing here yet</h1>
+        <Link href="/blog/" className="mt-10 inline-block rounded-full bg-copper px-6 py-3 font-medium text-ink hover:bg-copper-hi">Back to the blog</Link>
+      </div>
+    );
+  }
+  const names = new Map(loadBlog().categories.map((c) => [c.slug, c.name]));
+  return (
+    <article className="mx-auto max-w-[70ch]">
+      <header>
+        {a.series && (
+          <p className="font-mono text-xs tracking-[0.2em] text-copper-hi">{a.series.name.toUpperCase()} · PART {a.series.position}</p>
+        )}
+        <h1 data-reveal className="font-display mt-4 text-[clamp(44px,7vw,96px)] leading-[0.95]">{a.title}</h1>
+        <p className="mt-6 text-xl leading-relaxed text-bone/80">{a.description}</p>
+        <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-4 border-y rule py-5">
+          <div className="flex items-center gap-3">
+            <img src="/images/portrait-chip-320.webp" alt="" width={44} height={44} className="h-11 w-11 rounded-full object-cover" />
+            <div>
+              <p className="font-medium">{profile.name}</p>
+              <p className="font-mono text-xs text-ash">{profile.titlesPrimary.join(' · ')}</p>
+            </div>
+          </div>
+          <p className="font-mono text-xs tracking-wider text-ash">
+            <time dateTime={a.date}>{formatDate(a.date)}</time> · {a.readingMinutes} min read
+          </p>
+        </div>
+        <ul className="mt-5 flex flex-wrap gap-2 font-mono text-xs" aria-label="Categories and tags">
+          {a.categories.map((c) => (
+            <li key={c} className="rounded-full border border-copper/60 px-3 py-1 text-copper-hi">{names.get(c) ?? c}</li>
+          ))}
+          {a.tags.map((t) => <li key={t} className="px-1 py-1 text-ash">#{t}</li>)}
+        </ul>
+      </header>
+      {a.coverImage && <img src={a.coverImage} alt="" className="mt-10 w-full rounded-2xl" />}
+      <div className="relative mt-12">
+        <ArticleBody html={renderArticle(a.body)} />
+        <ArticleGone slug={a.slug} />
+      </div>
+    </article>
+  );
+}

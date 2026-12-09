@@ -48,6 +48,11 @@ const rehypeLinkRel = (rel: string, blank: boolean): Plugin<[], HRoot> => () => 
   });
 };
 
+// Code blocks scroll sideways on narrow screens; a scrollable region must be reachable by keyboard (WCAG 2.1.1).
+const rehypeFocusablePre: Plugin<[], HRoot> = () => tree => {
+  visit(tree, 'element', (el: Element) => { if (el.tagName === 'pre') el.properties = { ...el.properties, tabIndex: 0 }; });
+};
+
 const attrs = defaultSchema.attributes ?? {};
 const articleSchema: Schema = {
   ...defaultSchema,
@@ -74,6 +79,7 @@ const article = unified()
   .use(rehypeAutolink, { behavior: 'wrap' })
   .use(rehypeHighlight, { detect: false })
   .use(rehypeLinkRel('noopener noreferrer', true))
+  .use(rehypeFocusablePre)
   .use(rehypeStringify);
 
 const comment = unified()

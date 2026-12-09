@@ -1,0 +1,17 @@
+{
+  "articles": [],
+  "series": [],
+  "categories": [
+    {
+      "slug": "cloud-computing",
+      "name": "Cloud Computing",
+      "order": 1
+    },
+    {
+      "slug": "devops",
+      "name": "DevOps",
+      "order": 2
+    }
+  ],
+  "tags": []
+}

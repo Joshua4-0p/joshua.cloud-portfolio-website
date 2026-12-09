@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import { usePathname } from 'next/navigation';
 import Emblem from './Emblem';
 
 export const NAV_LINKS = [
@@ -15,6 +16,8 @@ export default function Nav() {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDivElement>(null);
+  // Off the home page every in-page anchor points back to the home page's sections.
+  const base = usePathname() === '/' ? '' : '/';
 
   useEffect(() => {
     const onScroll = () => setCollapsed(window.scrollY > 120);
@@ -46,14 +49,14 @@ export default function Nav() {
       </a>
       <header className="absolute inset-x-0 top-0 z-40">
         <nav aria-label="Primary" className="mx-auto flex max-w-[1600px] items-center justify-between px-5 py-5 md:px-10 md:py-7">
-          <a href="#hero" className="flex items-center gap-2.5 text-bone" data-nav-link>
+          <a href={`${base}#hero`} className="flex items-center gap-2.5 text-bone" data-nav-link>
             <Emblem className="h-9 w-9 text-copper" />
             <span className="font-mono text-sm tracking-[0.2em]">JOSUE</span>
           </a>
           <ul className="hidden items-center gap-6 font-mono text-[13px] tracking-wider md:flex lg:gap-10">
             {NAV_LINKS.map((l) => (
               <li key={l.href}>
-                <a href={l.href} data-nav-link className="group text-bone/85 transition-colors hover:text-copper-hi">
+                <a href={base + l.href} data-nav-link className="group text-bone/85 transition-colors hover:text-copper-hi">
                   <span aria-hidden="true">[ </span>{l.label}<span aria-hidden="true"> ]</span>
                 </a>
               </li>
@@ -102,7 +105,7 @@ export default function Nav() {
             {NAV_LINKS.map((l, i) => (
               <li key={l.href} className="border-b rule">
                 <a
-                  href={l.href}
+                  href={base + l.href}
                   data-nav-link
                   onClick={() => setOpen(false)}
                   className="flex items-baseline gap-4 py-3 text-bone transition-colors hover:text-copper-hi"

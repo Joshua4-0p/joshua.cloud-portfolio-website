@@ -1,0 +1,99 @@
+{
+  "articles": [
+    {
+      "id": "fx-standalone",
+      "slug": "hello-cloud",
+      "title": "Hello, Cloud",
+      "description": "A fixture article: headings, a list, a table and highlighted TypeScript.",
+      "body": "Intro paragraph with **bold**, *italic* and a [link](https://aws.amazon.com/).\n\n## Why serverless\n\n- Pay per request\n- No servers to patch\n\n## Some code\n\n```ts\nconst greet = (name: string): string => `Hello, ${name}`;\nexport default greet;\n```\n\n| Service | Role |\n| --- | --- |\n| Lambda | compute |\n\n> A quote, ruled in copper.",
+      "categories": [
+        "cloud-computing"
+      ],
+      "tags": [
+        "aws",
+        "serverless"
+      ],
+      "date": "2026-12-05T09:00:00.000Z",
+      "readingMinutes": 1
+    },
+    {
+      "id": "fx-cdk-2",
+      "slug": "cdk-from-zero-part-2",
+      "title": "CDK from zero, part 2",
+      "description": "Part 2 of a fixture series about AWS CDK.",
+      "body": "## Step 2\n\nFixture text for part 2.\n\n```bash\nnpx cdk deploy\n```",
+      "categories": [
+        "devops"
+      ],
+      "tags": [
+        "cdk"
+      ],
+      "series": {
+        "id": "fx-series",
+        "slug": "cdk-from-zero",
+        "name": "CDK from zero",
+        "position": 2
+      },
+      "date": "2026-11-20T09:00:00.000Z",
+      "readingMinutes": 1
+    },
+    {
+      "id": "fx-cdk-1",
+      "slug": "cdk-from-zero-part-1",
+      "title": "CDK from zero, part 1",
+      "description": "Part 1 of a fixture series about AWS CDK.",
+      "body": "## Step 1\n\nFixture text for part 1.\n\n```bash\nnpx cdk deploy\n```",
+      "categories": [
+        "devops"
+      ],
+      "tags": [
+        "cdk"
+      ],
+      "series": {
+        "id": "fx-series",
+        "slug": "cdk-from-zero",
+        "name": "CDK from zero",
+        "position": 1
+      },
+      "date": "2024-05-06T00:00:00.000Z",
+      "readingMinutes": 1
+    }
+  ],
+  "series": [
+    {
+      "id": "fx-series",
+      "slug": "cdk-from-zero",
+      "name": "CDK from zero",
+      "description": "A fixture series."
+    }
+  ],
+  "categories": [
+    {
+      "slug": "cloud-computing",
+      "name": "Cloud Computing",
+      "order": 1
+    },
+    {
+      "slug": "devops",
+      "name": "DevOps",
+      "order": 2
+    }
+  ],
+  "tags": [
+    {
+      "slug": "aws",
+      "name": "aws",
+      "count": 1
+    },
+    {
+      "slug": "cdk",
+      "name": "cdk",
+      "count": 2
+    },
+    {
+      "slug": "serverless",
+      "name": "serverless",
+      "count": 1
+    }
+  ]
+}

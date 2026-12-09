@@ -14,7 +14,7 @@ const apis = (): Record<string, any> => t.findResources('AWS::ApiGatewayV2::Api'
 const apiByName = (name: string) => Object.values(apis()).find((a) => a.Properties.Name === name)!.Properties;
 const clients = () => Object.values(t.findResources('AWS::Cognito::UserPoolClient')).map((c: any) => c.Properties);
 
-describe('BlogStack', () => {
+describe('BlogStack', { timeout: 30_000 }, () => { // each new BlogStack bundles its Lambdas with esbuild
   it("table is on-demand with PITR, TTL 'ttl', GSI1 and GSI2", () => {
     t.hasResourceProperties('AWS::DynamoDB::Table', {
       BillingMode: 'PAY_PER_REQUEST',
@@ -167,7 +167,7 @@ describe('BlogStack', () => {
 
   it('autosave route throttles 5 rps on the admin stage', () => {
     const [id, stage] = Object.entries(t.findResources('AWS::ApiGatewayV2::Stage'))
-      .find(([, s]: any) => s.Properties.RouteSettings)! as [string, any];
+      .find(([, s]: any) => s.Properties.RouteSettings?.['PUT /admin/articles/{id}'])! as [string, any];
     expect(stage.Properties.RouteSettings['PUT /admin/articles/{id}']).toMatchObject({ ThrottlingRateLimit: 5 });
     expect(stage.DependsOn?.length).toBeGreaterThan(0);
     expect(id).toBeTruthy();
@@ -180,6 +180,30 @@ describe('BlogStack', () => {
     expect(put).toHaveLength(1);
     expect(put[0].Action).toBe('s3:PutObject');
     expect(JSON.stringify(put[0].Resource)).toContain('/articles/*');
+  });
+
+  it('blog-public serves GET /blog/export and /blog/articles/{slug}/stats on blog-api without auth, export at 1 rps', () => {
+    const site = Object.entries(apis()).find(([, a]) => a.Properties.Name === 'blog-api')![0];
+    const routes = Object.values(t.findResources('AWS::ApiGatewayV2::Route')).map((r: any) => r.Properties)
+      .filter((r) => r.ApiId.Ref === site);
+    for (const key of ['GET /blog/export', 'GET /blog/articles/{slug}/stats']) {
+      const r = routes.find((x) => x.RouteKey === key);
+      expect(r, key).toBeDefined();
+      expect(r.AuthorizationType ?? 'NONE').toBe('NONE');
+    }
+    const stage: any = Object.values(t.findResources('AWS::ApiGatewayV2::Stage')).find((s: any) => s.Properties.ApiId.Ref === site);
+    expect(stage.Properties.RouteSettings['GET /blog/export']).toMatchObject({ ThrottlingRateLimit: 1 });
+  });
+
+  it('blog-public can only read the table', () => {
+    const fn = Object.entries(t.findResources('AWS::Lambda::Function'))
+      .find(([id]) => id.startsWith('BlogPublicFn'))!;
+    const role = fn[1].Properties.Role['Fn::GetAtt'][0];
+    const actions = Object.values(t.findResources('AWS::IAM::Policy'))
+      .filter((p: any) => p.Properties.Roles.some((r: any) => r.Ref === role))
+      .flatMap((p: any) => p.Properties.PolicyDocument.Statement).flatMap((s: any) => [s.Action].flat());
+    expect(actions.length).toBeGreaterThan(0);
+    for (const a of actions) expect(a).toMatch(/^dynamodb:(BatchGetItem|GetItem|Query|Scan|ConditionCheckItem|DescribeTable|GetRecords|GetShardIterator)$/);
   });
 
   it('adminUrl is required', () => {

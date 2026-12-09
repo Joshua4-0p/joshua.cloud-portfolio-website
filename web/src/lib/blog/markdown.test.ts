@@ -61,3 +61,9 @@ describe('renderComment', () => {
   it('link rel', () => expect(renderComment('[x](https://example.com)')).toContain('rel="nofollow ugc noopener"'));
   it('keeps basic formatting', () => expect(renderComment('**a** `b`')).toContain('<strong>a</strong> <code>b</code>'));
 });
+
+describe('code blocks', () => {
+  it('pre is keyboard-focusable so a sideways-scrolling block is reachable', () => {
+    expect(renderArticle('```ts\nconst a = 1;\n```')).toMatch(/<pre tabindex="0">/);
+  });
+});

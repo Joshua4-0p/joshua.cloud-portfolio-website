@@ -15,6 +15,10 @@ out/
 cdk.out/
 .env*
 
+# Blog: build-time export (articles live only in DynamoDB) and the owner's DEV export
+web/.blog/
+devto-export/
+
 # Local-only list of exact never-publish strings
 .pii-local.txt
 

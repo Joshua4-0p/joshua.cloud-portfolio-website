@@ -1,0 +1,88 @@
+import { test, expect } from './fixtures';
+import type { Page } from '@playwright/test';
+import blog from './fixtures/blog.json';
+
+// Built with BLOG_FIXTURE=1 (scripts/build-e2e.mjs): the pages come from e2e/fixtures/blog.json.
+const standalone = blog.articles.find((a) => !a.series)!;
+const ARTICLE = `/blog/${standalone.slug}/`;
+const STATS = '**/blog/articles/*/stats';
+const cors = { 'access-control-allow-origin': '*' };
+
+test('/blog/ lists 3 fixture articles', async ({ page }) => {
+  await page.goto('/blog/');
+  await expect(page.locator('h1')).toContainText('Blog');
+  const cards = page.locator('main article');
+  await expect(cards).toHaveCount(3);
+  for (const a of blog.articles) {
+    await expect(page.getByRole('link', { name: a.title })).toHaveAttribute('href', `/blog/${a.slug}/`);
+  }
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', /\/blog\/$/);
+});
+
+test('article page renders markdown and code highlighting', async ({ page }) => {
+  await page.goto(ARTICLE);
+  await expect(page.locator('h1')).toHaveText(standalone.title);
+  await expect(page.getByText(standalone.description).first()).toBeVisible();
+  await expect(page.locator('.article h2').first()).toBeVisible();
+  await expect(page.locator('.article pre code.hljs .hljs-keyword').first()).toBeVisible();
+  await expect(page.getByText(`${standalone.readingMinutes} min read`)).toBeVisible();
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', new RegExp(`/blog/${standalone.slug}/$`));
+  await expect(page.locator('meta[property="og:type"]')).toHaveAttribute('content', 'article');
+  await expect(page.locator('meta[property="og:image"]')).toHaveAttribute('content', /\/og\.png$/);
+  await expect(page.locator('meta[name="twitter:title"]')).toHaveAttribute('content', new RegExp(standalone.title));
+});
+
+test('blog pages use the portfolio palette', async ({ page }) => {
+  const colors = async (p: Page, url: string) => {
+    await p.goto(url);
+    return p.evaluate(() => { const s = getComputedStyle(document.body); return [s.backgroundColor, s.color]; });
+  };
+  const home = await colors(page, '/');
+  expect(home).toEqual(['rgb(11, 11, 12)', 'rgb(242, 237, 228)']);
+  expect(await colors(page, '/blog/')).toEqual(home);
+  expect(await colors(page, ARTICLE)).toEqual(home);
+});
+
+test('nav section links on /blog/ go to /#about', async ({ page }) => {
+  await page.goto('/blog/');
+  const nav = page.getByRole('navigation', { name: 'Primary' });
+  await expect(nav.getByRole('link', { name: /ABOUT/ })).toHaveAttribute('href', '/#about');
+  await expect(nav.getByRole('link', { name: /CONTACT/ })).toHaveAttribute('href', '/#contact');
+  await expect(nav.getByRole('link', { name: /JOSUE/ })).toHaveAttribute('href', '/#hero');
+  await nav.getByRole('link', { name: /ABOUT/ }).click();
+  await expect(page).toHaveURL(/\/#about$/);
+
+  await page.goto('/');
+  await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: /ABOUT/ })).toHaveAttribute('href', '#about');
+});
+
+test('blog pages mount the floating sound toggle and the footer', async ({ page }) => {
+  await page.goto(ARTICLE);
+  await expect(page.locator('[data-sound-toggle]')).toHaveCount(2); // floating pill + footer mirror
+  await expect(page.locator('button.fixed[data-sound-toggle]')).toBeVisible();
+  await expect(page.getByRole('contentinfo')).toBeVisible();
+});
+
+test('unpublished overlay appears when stats returns 404', async ({ page }) => {
+  await page.route(STATS, (r) => r.fulfill({ status: 404, headers: cors, contentType: 'application/json', body: '{"error":"not_found"}' }));
+  await page.goto(ARTICLE);
+  await expect(page.getByText('This article is no longer available')).toBeVisible();
+});
+
+test('no overlay when stats succeeds or the API is unreachable', async ({ page }) => {
+  let calls = 0;
+  await page.route(STATS, (r) => { calls++; return r.fulfill({ status: 200, headers: cors, contentType: 'application/json', body: '{"views":1,"readers":1,"likes":0,"comments":0}' }); });
+  await page.goto(ARTICLE);
+  await expect.poll(() => calls).toBe(1);
+  await expect(page.getByText('This article is no longer available')).toHaveCount(0);
+
+  await page.unroute(STATS); // back to the context-level abort: a network error
+  await page.reload();
+  await page.waitForTimeout(500);
+  await expect(page.getByText('This article is no longer available')).toHaveCount(0);
+
+  await page.route(STATS, (r) => r.fulfill({ status: 500, headers: cors, body: '' }));
+  await page.reload();
+  await page.waitForTimeout(500);
+  await expect(page.getByText('This article is no longer available')).toHaveCount(0);
+});

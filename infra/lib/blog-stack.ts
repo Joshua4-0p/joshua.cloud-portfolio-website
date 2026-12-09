@@ -166,6 +166,17 @@ export class BlogStack extends cdk.Stack {
     adminStage.routeSettings = { 'PUT /admin/articles/{id}': { ThrottlingRateLimit: 5, ThrottlingBurstLimit: 10 } }; // raw JSON: CloudFormation casing
     for (const r of adminRoutes) adminStage.node.addDependency(r);
 
+    // blog-public: export for the build, public stats. Table read only.
+    const publicFn = this.fn('BlogPublic', 'lambda/blog/public.ts', { TABLE_NAME: this.table.tableName });
+    this.table.grantReadData(publicFn);
+    const publicRoutes = this.addRoutes(publicFn, [
+      { method: apigw.HttpMethod.GET, path: '/blog/export', auth: 'none' },
+      { method: apigw.HttpMethod.GET, path: '/blog/articles/{slug}/stats', auth: 'none' },
+    ]);
+    const siteStage = this.api.defaultStage!.node.defaultChild as apigw.CfnStage;
+    siteStage.routeSettings = { 'GET /blog/export': { ThrottlingRateLimit: 1, ThrottlingBurstLimit: 2 } };
+    for (const r of publicRoutes) siteStage.node.addDependency(r);
+
     new cdk.CfnOutput(this, 'BlogApiUrl', { value: this.api.apiEndpoint });
     new cdk.CfnOutput(this, 'AdminApiUrl', { value: this.adminApi.apiEndpoint });
     new cdk.CfnOutput(this, 'MediaCdnDomain', { value: this.mediaCdn.distributionDomainName });
@@ -177,14 +188,12 @@ export class BlogStack extends cdk.Stack {
   }
 
   /** Portfolio API routes; auth 'user' requires a site-client JWT. */
-  addRoutes(fn: lambda.IFunction, routes: { method: apigw.HttpMethod; path: string; auth: 'none' | 'user' }[]): void {
+  addRoutes(fn: lambda.IFunction, routes: { method: apigw.HttpMethod; path: string; auth: 'none' | 'user' }[]): apigw.HttpRoute[] {
     const integration = new HttpLambdaIntegration(`Int${this.node.children.length}`, fn);
-    for (const r of routes) {
-      this.api.addRoutes({
-        path: r.path, methods: [r.method], integration,
-        authorizer: r.auth === 'user' ? this.authorizer : undefined,
-      });
-    }
+    return routes.flatMap((r) => this.api.addRoutes({
+      path: r.path, methods: [r.method], integration,
+      authorizer: r.auth === 'user' ? this.authorizer : undefined,
+    }));
   }
 
   /** Admin API routes; always require an admin-client JWT (the Lambda still checks the admin group). */
