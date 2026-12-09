@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { blogApi } from '@/lib/blog/api';
-import { parseMarkdownFile } from '@/lib/blog/frontmatter';
+import type { parseMarkdownFile } from '@/lib/blog/frontmatter';
 import { LIMITS } from '@/lib/blog/rules';
 import type { AdminArticle, ArticleFields, Category, Series } from '@/lib/blog/types';
 import { ghost } from './AdminShell';
@@ -11,11 +11,11 @@ interface Result { name: string; id?: string; title?: string; error?: string; wa
 const editUrl = (id: string) => `/edit/?id=${encodeURIComponent(id)}`;
 
 /** One file → one draft (POST /admin/articles with the fields). Never publishes. */
-async function importFile(file: File, series: Series[], categories: Category[]): Promise<Result> {
+async function importFile(file: File, series: Series[], categories: Category[], parse: typeof parseMarkdownFile): Promise<Result> {
   const name = file.name;
   if (!/\.(md|markdown)$/i.test(name)) return { name, error: 'Not a Markdown file (.md).', warnings: [] };
   if (file.size > MAX_FILE) return { name, error: 'The file is over 1 MB.', warnings: [] };
-  const p = parseMarkdownFile(await file.text());
+  const p = parse(await file.text());
   const { seriesName, categories: names = [], ...rest } = p.fields;
   if (new TextEncoder().encode(rest.body ?? '').length > LIMITS.bodyBytes)
     return { name, error: `The article body is over ${LIMITS.bodyBytes / 1000} KB; split it into parts.`, warnings: [] };
@@ -55,7 +55,7 @@ async function importFile(file: File, series: Series[], categories: Category[]):
 export default function MarkdownUpload() {
   const input = useRef<HTMLInputElement>(null);
   const report = useRef<HTMLDivElement>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(0); // files being uploaded
   const [results, setResults] = useState<Result[] | null>(null);
 
   useEffect(() => {
@@ -64,29 +64,43 @@ export default function MarkdownUpload() {
 
   async function run(files: File[]) {
     if (!files.length) return;
-    setBusy(true);
+    setBusy(files.length);
     setResults(null);
-    const [s, c] = await Promise.all([
-      blogApi<{ items: Series[] }>('/admin/series', { auth: true }),
-      blogApi<{ items: Category[] }>('/admin/categories', { auth: true }),
-    ]);
-    const series = s.ok ? s.data.items : [], categories = c.ok ? c.data.items : [];
     const out: Result[] = [];
-    for (const f of files) out.push(await importFile(f, series, categories)); // in order: a new series is created once
-    setBusy(false);
-    // Nothing to report: open the first draft straight away.
-    if (out[0].id && out.every((r) => r.id && !r.warnings.length)) return location.assign(editUrl(out[0].id));
-    setResults(out);
+    try {
+      // The parser (and yaml) loads only when an upload starts: the list and edit pages share this module's chunk.
+      const [{ parseMarkdownFile }, s, c] = await Promise.all([
+        import('@/lib/blog/frontmatter'),
+        blogApi<{ items: Series[] }>('/admin/series', { auth: true }),
+        blogApi<{ items: Category[] }>('/admin/categories', { auth: true }),
+      ]);
+      // Without both lists, matching would create duplicate series and drop every category: import nothing.
+      if (!s.ok || !c.ok) {
+        return setResults([{ name: 'Nothing imported', error: `Could not load the series and categories (${!s.ok ? s.error : !c.ok ? c.error : ''}). Try again.`, warnings: [] }]);
+      }
+      for (const f of files) { // in order: a new series is created once
+        try { out.push(await importFile(f, s.data.items, c.data.items, parseMarkdownFile)); }
+        catch (e) { out.push({ name: f.name, error: `Could not import it (${(e as Error).message}).`, warnings: [] }); } // e.g. an unreadable file
+      }
+      // Nothing to report: open the first draft straight away.
+      if (out[0].id && out.every((r) => r.id && !r.warnings.length)) return location.assign(editUrl(out[0].id));
+      setResults(out);
+    } catch (e) { // e.g. the parser's chunk failed to load
+      setResults([...out, { name: 'Upload stopped', error: (e as Error).message, warnings: [] }]);
+    } finally {
+      setBusy(0);
+    }
   }
 
   return (
     <>
-      <button type="button" className={`${ghost} disabled:opacity-60`} disabled={busy} onClick={() => input.current?.click()}>
+      <button type="button" className={`${ghost} disabled:opacity-60`} disabled={busy > 0} onClick={() => input.current?.click()}>
         {busy ? 'Uploading…' : 'Upload Markdown'}
       </button>
       <input ref={input} type="file" accept=".md,.markdown,text/markdown" multiple hidden
         onChange={(e) => { const files = [...(e.target.files ?? [])]; e.target.value = ''; void run(files); }} />
       <div ref={report} role="status" tabIndex={-1} className="w-full empty:hidden">
+        {busy > 0 && <p className="text-sm text-bone/70">Uploading {busy} {busy === 1 ? 'file' : 'files'}…</p>}
         {results && (
           <ul className="space-y-3 rounded border rule p-4 text-sm">
             {results.map((r, i) => (

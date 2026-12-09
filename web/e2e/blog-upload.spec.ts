@@ -33,7 +33,7 @@ test('uploading a .md creates a draft and does not publish', async ({ page }) =>
   expect(first.status).toBe('draft');
   expect(first.draft).toMatchObject({ title: 'From dev.to', description: 'Short.', body: 'Hello **world**.\n', tags: ['aws', 'cdk'], categories: ['aws'], seriesId: 's2' });
   expect(first.originallyPublishedAt).toBe('2024-03-05');
-  expect(db.articles.get('n2')!.draft).toMatchObject({ title: 'Second one', description: '', body: '[https://github.com/a/b](https://github.com/a/b)\n' });
+  expect(db.articles.get('n2')!.draft).toMatchObject({ title: 'Second one', description: '', body: '<https://github.com/a/b>\n' });
 
   await page.getByRole('link', { name: 'Open draft: From dev.to' }).click();
   await expect(page).toHaveURL(/\/edit\/\?id=n1$/);

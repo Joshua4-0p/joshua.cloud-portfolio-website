@@ -1,4 +1,5 @@
-import { parseMarkdownFile } from './frontmatter';
+import { MAX_FRONT_MATTER, parseMarkdownFile } from './frontmatter';
+import { toMarkdownFile } from '../../../scripts/devto-export.mjs';
 
 describe('parseMarkdownFile', () => {
   it('front matter fills title, description, tags, series, cover, date', () => {
@@ -23,6 +24,7 @@ describe('parseMarkdownFile', () => {
     expect(r.fields.body).toBe('# Not the title\nBody text.'); // leading blank lines dropped
     expect(r.originallyPublishedAt).toBe('2024-03-05');
     expect(r.warnings.join(' ')).toMatch(/extra/); // the fifth tag is dropped with a warning
+    expect(r.warnings.join(' ')).toMatch(/#Serverless → serverless.*Node\.js → nodejs/); // altered, not just lowercased
   });
 
   it('no front matter → first H1 is the title and removed', () => {
@@ -68,14 +70,49 @@ describe('parseMarkdownFile', () => {
   });
 
   it('web and local images are listed', () => {
-    const r = parseMarkdownFile('# T\n![a](https://example.org/a.png) ![b](./img/b.png "t") ![c](<images/c.jpg>) ![a](https://example.org/a.png)');
+    const r = parseMarkdownFile('# T\n![a](https://example.org/a.png) ![b](./img/b.png "t") ![c](<images/c.jpg>) ![a](https://example.org/a.png) ![d](C:\\pics\\d.png) ![e](data:image/png;base64,AA)');
     expect(r.webImages).toEqual(['https://example.org/a.png']);
-    expect(r.localImages).toEqual(['./img/b.png', 'images/c.jpg']);
+    expect(r.localImages).toEqual(['./img/b.png', 'images/c.jpg', 'C:\\pics\\d.png']);
   });
 
   it('liquid tags produce warnings and become links', () => {
-    const r = parseMarkdownFile('# T\n{% embed https://github.com/a/b %}\n{% youtube dQw4w9WgXcQ %}');
-    expect(r.fields.body).toBe('[https://github.com/a/b](https://github.com/a/b)\n{% youtube dQw4w9WgXcQ %}');
+    const r = parseMarkdownFile('# T\n{% embed https://github.com/a/b %}\n{% youtube dQw4w9WgXcQ %}\nUse `{% raw %}` in Jekyll.');
+    expect(r.fields.body).toBe('<https://github.com/a/b>\n{% youtube dQw4w9WgXcQ %}\nUse `{% raw %}` in Jekyll.');
     expect(r.warnings.join(' ')).toMatch(/\{% embed https:\/\/github\.com\/a\/b %\}.*\{% youtube dQw4w9WgXcQ %\}/);
+  });
+
+  it('oversized front matter is skipped quickly, with the H1 fallback', () => {
+    const keys = Array.from({ length: 4000 }, (_, i) => `k${i}: v`).join('\n');
+    expect(keys.length).toBeGreaterThan(MAX_FRONT_MATTER);
+    const t0 = performance.now();
+    const r = parseMarkdownFile(`---\n${keys}\ntitle: Big\n---\n# Fallback\nBody`);
+    expect(performance.now() - t0).toBeLessThan(500);
+    expect(r.fields.title).toBe('Fallback');
+    expect(r.fields.body).toBe('Body');
+    expect(r.warnings.join(' ')).toMatch(/too large/);
+  });
+
+  it('a dev.to export round-trips, even with --- inside a multi-line description', () => {
+    const description = 'First line\n---\nafter a rule';
+    const r = parseMarkdownFile(toMarkdownFile({
+      title: 'Round trip', description, tag_list: 'aws, cdk', published_at: '2024-03-05T10:00:00Z', body_markdown: 'Body\n\n---\n\nMore',
+    }));
+    expect(r.fields).toMatchObject({ title: 'Round trip', description, tags: ['aws', 'cdk'], body: 'Body\n\n---\n\nMore' });
+    expect(r.originallyPublishedAt).toBe('2024-03-05');
+  });
+
+  it('a block that is not a mapping stays in the body; dates must be ISO', () => {
+    const r = parseMarkdownFile('---\nJust a paragraph between rules.\n---\n# T\nBody');
+    expect(r.fields.body).toBe('---\nJust a paragraph between rules.\n---\nBody');
+    expect(r.fields.title).toBe('T');
+    expect(parseMarkdownFile('---\ndate: 2024-03-05x\n---\n# T').originallyPublishedAt).toBeUndefined();
+    expect(parseMarkdownFile('---\ndate: 2024-03-05\n---\n# T').originallyPublishedAt).toBe('2024-03-05');
+  });
+
+  it('non-text list items and quadratic-prone lines are handled', () => {
+    const r = parseMarkdownFile(`---\ntags: [aws, 7, {a: 1}]\n---\n# Title ##\n${'#'.repeat(50_000)}x\n{%${' '.repeat(50_000)}`);
+    expect(r.fields.tags).toEqual(['aws']);
+    expect(r.fields.title).toBe('Title');
+    expect(r.warnings.join(' ')).toMatch(/"tags" had items that are not text/);
   });
 });

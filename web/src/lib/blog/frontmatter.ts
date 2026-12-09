@@ -1,6 +1,6 @@
 // `.md` upload: YAML front matter + Markdown → article fields. A parser, not AI; nothing here publishes.
 import { parse } from 'yaml';
-import { countWords, imageUrls, LIMITS } from './rules';
+import { countWords, imageKinds, LIMITS } from './rules';
 import type { ArticleFields } from './types';
 
 export interface ParsedMarkdown {
@@ -14,25 +14,41 @@ export interface ParsedMarkdown {
 
 const WEB = /^https?:\/\//i;
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
-const H1 = /^ {0,3}#[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/;
+const DASHES = /^---[ \t]*$/; // only an unindented `---` opens or closes front matter
+const H1 = /^ {0,3}#[ \t]+(.*)$/;
+/** yaml's duplicate-key check is quadratic: bigger front matter is skipped, not parsed. */
+export const MAX_FRONT_MATTER = 16_384;
 const normTag = (t: string) => t.toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 30);
+/** An inline code span (left alone) or a liquid tag, bounded to one line of 500 chars. */
+const LIQUID = /`[^`\n]*`|\{%([^\n]{0,500}?)%\}/g;
 
-/** Image URLs in a body: web addresses, and local paths (no scheme) that need an upload. */
-export function imageKinds(md: string): { webImages: string[]; localImages: string[] } {
-  const all = [...new Set(imageUrls(md))];
-  return { webImages: all.filter((u) => WEB.test(u)), localImages: all.filter((u) => !/^[a-z][a-z0-9+.-]*:/i.test(u)) };
+/** "Title ##" → "Title": a closing # run counts only after a space (CommonMark). Plain loop, no backtracking. */
+function headingText(raw: string): string {
+  const t = raw.trimEnd();
+  let e = t.length;
+  while (e > 0 && t[e - 1] === '#') e--;
+  return (e === 0 || t[e - 1] === ' ' || t[e - 1] === '\t' ? t.slice(0, e) : t).trim();
 }
 
 export function parseMarkdownFile(text: string): ParsedMarkdown {
   const warnings: string[] = [];
   let lines = text.replace(/^﻿/, '').split(/\r?\n/);
   let data: unknown;
-  const end = lines[0].trim() === '---' ? lines.findIndex((l, i) => i > 0 && l.trim() === '---') : -1;
+  const end = DASHES.test(lines[0]) ? lines.findIndex((l, i) => i > 0 && DASHES.test(l)) : -1;
   if (end > 0) {
-    // No aliases at all (alias bombs throw); any parse error drops the whole block.
-    try { data = parse(lines.slice(1, end).join('\n'), { maxAliasCount: 0 }); }
-    catch { warnings.push('The front matter could not be read and was ignored.'); }
-    lines = lines.slice(end + 1);
+    const raw = lines.slice(1, end).join('\n');
+    let drop = true; // too big or unreadable: still front matter, dropped with a warning
+    if (raw.length > MAX_FRONT_MATTER) warnings.push('The front matter is too large and was ignored.');
+    else {
+      // No aliases at all (alias bombs throw).
+      try {
+        data = parse(raw, { maxAliasCount: 0 });
+        // Not a mapping (e.g. text between two `---` rules): it was body all along. Empty (null) is dropped.
+        drop = data === null || (typeof data === 'object' && !Array.isArray(data));
+      } catch { warnings.push('The front matter could not be read and was ignored.'); }
+    }
+    if (drop) lines = lines.slice(end + 1);
+    else data = undefined;
   }
 
   // Own-property reads of string (or string-list) values only: `__proto__` and non-string values reach nothing.
@@ -46,7 +62,9 @@ export function parseMarkdownFile(text: string): ParsedMarkdown {
   const str = (k: string) => ((get(k, (v) => typeof v === 'string') as string | undefined) ?? '').trim();
   const list = (k: string) => {
     const v = get(k, (v) => typeof v === 'string' || Array.isArray(v));
-    const items = typeof v === 'string' ? v.split(',') : ((v as unknown[] | undefined) ?? []).filter((x): x is string => typeof x === 'string');
+    const arr = typeof v === 'string' ? v.split(',') : ((v as unknown[] | undefined) ?? []);
+    const items = arr.filter((x): x is string => typeof x === 'string');
+    if (items.length < arr.length) warnings.push(`Front matter "${k}" had items that are not text; they were ignored.`);
     return items.map((s) => s.trim()).filter(Boolean);
   };
 
@@ -58,12 +76,13 @@ export function parseMarkdownFile(text: string): ParsedMarkdown {
     const f = FENCE.exec(line)?.[1];
     if (f) { if (!fence) fence = f; else if (f[0] === fence[0] && f.length >= fence.length) fence = ''; }
     if (f || fence) { out.push(line); continue; }
-    const h1 = title ? null : H1.exec(line);
-    if (h1) { title = h1[1].trim(); continue; }
-    out.push(line.replace(/\{%(.*?)%\}/g, (tag, inner: string) => {
+    const h1 = title ? '' : headingText(H1.exec(line)?.[1] ?? '');
+    if (h1) { title = h1; continue; }
+    out.push(line.replace(LIQUID, (tag, inner?: string) => {
+      if (inner === undefined) return tag; // inline code
       liquid.push(tag);
       const url = /https?:\/\/[^\s"'<>()[\]]+/.exec(inner)?.[0];
-      return url ? `[${url}](${url})` : tag;
+      return url ? `<${url}>` : tag;
     }));
   }
   const body = out.join('\n').replace(/^(?:[ \t]*\n)+/, '');
@@ -81,6 +100,8 @@ export function parseMarkdownFile(text: string): ParsedMarkdown {
   }
 
   const rawTags = list('tags');
+  const altered = rawTags.filter((t) => normTag(t) && normTag(t) !== t.toLowerCase());
+  if (altered.length) warnings.push(`Tags changed to fit the rules: ${altered.map((t) => `${t} → ${normTag(t)}`).join(', ')}.`);
   const tags = [...new Set(rawTags.map(normTag).filter(Boolean))];
   const dropped = [...rawTags.filter((t) => !normTag(t)), ...tags.splice(LIMITS.tags)];
   if (dropped.length) warnings.push(`Tags dropped (at most ${LIMITS.tags}; letters, digits and hyphens): ${dropped.join(', ')}.`);
@@ -91,7 +112,7 @@ export function parseMarkdownFile(text: string): ParsedMarkdown {
 
   const date = str('date');
   const day = date.slice(0, 10);
-  const valid = /^\d{4}-\d{2}-\d{2}$/.test(day) && !Number.isNaN(Date.parse(day)) && new Date(day).toISOString().startsWith(day);
+  const valid = /^\d{4}-\d{2}-\d{2}(T|$)/.test(date) && !Number.isNaN(Date.parse(day)) && new Date(day).toISOString().startsWith(day);
   if (date && !valid) warnings.push(`The date "${date}" was not understood and was ignored.`);
 
   return {

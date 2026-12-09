@@ -55,9 +55,14 @@ async function main(username, outDir = 'devto-export') {
     for (const { id } of list) {
       const a = await get(`${API}/articles/${Number(id)}`);
       const file = join(outDir, `${safeSlug(a.slug) || `article-${Number(id)}`}.md`);
-      await writeFile(file, toMarkdownFile(a));
-      console.log(`wrote ${file}`);
-      n++;
+      try {
+        await writeFile(file, toMarkdownFile(a), { flag: 'wx' }); // never overwrite: a slug collision or an earlier run
+        console.log(`wrote ${file}`);
+        n++;
+      } catch (e) {
+        if (e.code !== 'EEXIST') throw e;
+        console.warn(`skipped ${file}: it already exists`);
+      }
     }
     if (list.length < 100) break;
   }

@@ -18,6 +18,12 @@ export const readingMinutes = (md: string): number => Math.max(1, Math.round(cou
 export const IMAGE_RE = /(!\[[^\]]*\]\(\s*<?)([^)\s>]+)/g;
 export const imageUrls = (md: string): string[] => [...md.matchAll(IMAGE_RE)].map(m => m[2]);
 
+/** Image URLs in a body: web addresses, and local paths that need an upload (no scheme; `C:\x.png` counts as local). */
+export function imageKinds(md: string): { webImages: string[]; localImages: string[] } {
+  const all = [...new Set(imageUrls(md))];
+  return { webImages: all.filter(u => /^https?:\/\//i.test(u)), localImages: all.filter(u => !/^[a-z][a-z0-9+.-]+:/i.test(u)) };
+}
+
 export function isMediaUrl(url: string, mediaHost: string): boolean {
   try {
     const u = new URL(url);

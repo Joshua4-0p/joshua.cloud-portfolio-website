@@ -4,8 +4,7 @@ import { adminPost, blogApi } from '@/lib/blog/api';
 import { createAutosave, readLocal, removeLocal, writeLocal, type Autosave, type SaveResult, type SaveStatus } from '@/lib/blog/autosave';
 import { uploadImage } from '@/lib/blog/images';
 import { renderArticle } from '@/lib/blog/markdown';
-import { imageKinds } from '@/lib/blog/frontmatter';
-import { countWords, IMAGE_RE, isMediaUrl, LIMITS } from '@/lib/blog/rules';
+import { countWords, IMAGE_RE, imageKinds, isMediaUrl, LIMITS } from '@/lib/blog/rules';
 import { applyFormat, insertAt, type Edit, type Format } from '@/lib/blog/toolbar';
 import type { AdminArticle, ArticleFields } from '@/lib/blog/types';
 import ArticleBody from '@/components/blog/ArticleBody';
@@ -44,8 +43,8 @@ const putDraft = async (id: string, d: Draft, version: number): Promise<SaveResu
 };
 
 /** Images (body and cover) not on the media CDN: what "Copy to my storage" imports. */
-const offsiteImages = (f: ArticleFields) =>
-  [...new Set([f.coverImage, ...imageKinds(f.body).webImages])].filter((u): u is string => !!u && !isMediaUrl(u, MEDIA_HOST));
+const offsiteImages = (cover: string | undefined, webImages: string[]) =>
+  [...new Set([cover, ...webImages])].filter((u): u is string => !!u && !isMediaUrl(u, MEDIA_HOST));
 
 const field = 'mt-2 w-full rounded border rule bg-transparent px-3 py-2';
 const label = 'font-mono text-xs tracking-[0.1em] text-ash';
@@ -248,7 +247,8 @@ export default function Editor({ id: openId, onCreate }: { id: string | null; on
 
   /** "Copy to my storage": each off-CDN image (body and cover) through /admin/images/import; one failure stops none. */
   async function copyToStorage() {
-    const urls = offsiteImages(ref.current!.fields);
+    const { coverImage, body } = ref.current!.fields;
+    const urls = offsiteImages(coverImage, imageKinds(body).webImages);
     setCopying(true);
     setUploads((n) => n + 1);
     const aid = await ensureId();
@@ -256,13 +256,15 @@ export default function Editor({ id: openId, onCreate }: { id: string | null; on
     await Promise.all(urls.map(async (u) => {
       try {
         if (!aid) throw new Error('no article');
-        const { publicUrl } = await adminPost('/admin/images/import', { articleId: aid, url: u }) as { publicUrl: string };
+        // The import fetches https only: an http:// image is tried at its https address.
+        const { publicUrl } = await adminPost('/admin/images/import', { articleId: aid, url: u.replace(/^http:/i, 'https:') }) as { publicUrl: string };
         if (ref.current!.fields.coverImage === u) edit({ coverImage: publicUrl });
         swapImage(u, publicUrl);
       } catch { failed.push(u); }
     }));
     setCopying(false);
     setUploads((n) => n - 1);
+    if (!failed.length) ta.current?.focus(); // the button is gone with the banner line
     toast(failed.length
       ? `Could not copy ${failed.length} of ${urls.length} images: ${failed.join(', ')}. Upload them yourself or remove them.`
       : `Copied ${urls.length} image${urls.length === 1 ? '' : 's'} to your storage.`, failed.length > 0);
@@ -328,8 +330,8 @@ export default function Editor({ id: openId, onCreate }: { id: string | null; on
   const words = countWords(f.description);
   const bytes = new TextEncoder().encode(f.body).length;
   const cover = f.coverImage;
-  const offsite = offsiteImages(f);
-  const { localImages } = imageKinds(f.body);
+  const { webImages, localImages } = imageKinds(f.body);
+  const offsite = offsiteImages(cover, webImages);
 
   return (
     <div className="mx-auto max-w-4xl">
@@ -367,7 +369,7 @@ export default function Editor({ id: openId, onCreate }: { id: string | null; on
           <input ref={localInput} type="file" accept={IMAGE_TYPES} hidden onChange={(e) => {
             const file = e.target.files?.[0], path = localPath.current;
             e.target.value = '';
-            if (file) void uploadOne(file, (url) => swapImage(path, url));
+            if (file) void uploadOne(file, (url) => { swapImage(path, url); ta.current?.focus(); }); // its picker is gone
           }} />
         </div>
       )}
