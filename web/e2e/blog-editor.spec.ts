@@ -1,6 +1,6 @@
 import { test, expect } from './fixtures';
 import type { Page, Route } from '@playwright/test';
-import { art, axeClean, backend, PNG, READY, signInAs, type Fields } from './admin-helpers';
+import { API, art, axeClean, backend, PNG, READY, signInAs, type Fields } from './admin-helpers';
 
 const pixel = { name: 'pixel.png', mimeType: 'image/png', buffer: PNG };
 const GIF = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64'); // 1x1
@@ -250,17 +250,29 @@ test('save draft conflict opens the conflict dialog and does not publish', async
 
 test('new article is created by its first keystroke; delete returns to the list', async ({ page }) => {
   const db = await backend(page, []);
+  let release!: () => void;
+  const held = new Promise<void>((r) => { release = r; });
+  await page.route(API, async (r) => { // the POST stays in flight while the owner keeps typing
+    if (r.request().method() === 'POST' && new URL(r.request().url()).pathname === '/admin/articles') await held;
+    return r.fallback();
+  });
   await page.goto('/');
   await page.getByRole('link', { name: 'New article' }).click();
   await expect(page).toHaveURL(/\/edit\/\?new=1$/);
   await expect(body(page)).toBeEditable();
   expect(db.calls.filter((c) => !c.startsWith('GET'))).toEqual([]); // opening alone creates nothing
-  await body(page).pressSequentially('Hi there');
+  await body(page).pressSequentially('Hi');
+  await body(page).pressSequentially(' there'); // typed while the POST is in flight
+  expect(JSON.parse((await page.evaluate(() => localStorage.getItem('blog.draft.new')))!).fields.fields.body).toBe('Hi there');
+  release();
   await expect(page).toHaveURL(/\/edit\/\?id=n1$/);
   await expect(body(page)).toHaveValue('Hi there'); // no remount, nothing typed meanwhile lost
   await expect(page.getByTestId('save-indicator')).toHaveText(/^Saved \d\d:\d\d ✓$/);
   expect(db.articles.get('n1')!.draft.body).toBe('Hi there');
   expect(db.calls.filter((c) => c === 'POST /admin/articles')).toHaveLength(1);
+  expect(await page.evaluate(() => localStorage.getItem('blog.draft.new'))).toBeNull();
+  await page.reload(); // the ?id= URL opens the created article
+  await expect(body(page)).toHaveValue('Hi there');
   await page.getByRole('button', { name: 'Delete' }).click();
   await page.getByRole('dialog', { name: 'Delete article' }).getByRole('button', { name: 'Delete' }).click();
   await expect(page.getByRole('heading', { name: 'Articles' })).toBeVisible();

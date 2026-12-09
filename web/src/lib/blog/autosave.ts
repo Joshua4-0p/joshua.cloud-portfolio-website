@@ -3,23 +3,39 @@
 import type { AdminArticle } from './types';
 
 export type SaveStatus = 'saved' | 'dirty' | 'saving' | 'offline' | 'error' | 'conflict';
-export type SaveResult = { ok: true; version: number; savedAt: string } | { ok: false; status: number; current?: AdminArticle };
-export type SaveInfo = { savedAt?: string; current?: AdminArticle };
+export type SaveResult = { ok: true; version: number; savedAt: string } | { ok: false; status: number; error?: string; current?: AdminArticle };
+export type SaveInfo = { savedAt?: string; current?: AdminArticle; error?: string };
 export type Autosave<T> = ReturnType<typeof createAutosave<T>>;
+/** The device copy. `version` is the server version the edits were made on (absent before the article exists). */
+export type LocalCopy<T> = { fields: T; at: number; version?: number };
+type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+
+// Reading `localStorage` itself can throw (blocked site data): every access is inside a try.
+export function writeLocal<T>(key: string, copy: LocalCopy<T>, storage?: Store) {
+  try { (storage ?? localStorage).setItem(key, JSON.stringify(copy)); } catch { /* the server save still runs */ }
+}
+export function readLocal<T>(key: string, storage?: Store): LocalCopy<T> | null {
+  try {
+    const v = JSON.parse((storage ?? localStorage).getItem(key) ?? 'null');
+    return v && typeof v.at === 'number' && 'fields' in v ? v : null;
+  } catch { return null; }
+}
+export function removeLocal(key: string, storage?: Store) {
+  try { (storage ?? localStorage).removeItem(key); } catch { /* nothing stored */ }
+}
+const PERMANENT = [400, 404, 413]; // retrying the same text cannot help; the next change tries again
 
 export function createAutosave<T>(o: {
   key: string;
   version: number;
   save: (f: T, version: number) => Promise<SaveResult>;
-  storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+  storage?: Store;
   isOnline?: () => boolean;
   debounceMs?: number;
   maxWaitMs?: number;
   now?: () => number;
 }) {
-  const { key, save, debounceMs = 1500, maxWaitMs = 10_000, now = Date.now, isOnline = () => navigator.onLine } = o;
-  // Reading `localStorage` itself can throw (blocked site data): every access is inside a try.
-  const store = () => o.storage ?? localStorage;
+  const { key, save, storage, debounceMs = 1500, maxWaitMs = 10_000, now = Date.now, isOnline = () => navigator.onLine } = o;
   let version = o.version, status: SaveStatus = 'saved', latest: T | undefined, current: AdminArticle | undefined;
   let seq = 0, savedSeq = 0, attempts = 0, dead = false;
   let debounce: ReturnType<typeof setTimeout> | undefined, maxWait: typeof debounce, retry: typeof debounce;
@@ -28,11 +44,12 @@ export function createAutosave<T>(o: {
 
   const set = (s: SaveStatus, info?: SaveInfo) => { status = s; listeners.forEach((cb) => cb(s, info)); };
   const clearTimers = () => { clearTimeout(debounce); clearTimeout(maxWait); clearTimeout(retry); debounce = maxWait = retry = undefined; };
-  const forget = () => { try { store().removeItem(key); } catch { /* nothing stored */ } };
+  const forget = () => removeLocal(key, storage);
 
-  function fail(code: number) {
+  function fail(code: number, error?: string) {
+    clearTimers(); // typing timers too, so the backoff really is 2/4/8 s
+    if (PERMANENT.includes(code)) return set('error', { error });
     set(code === 0 || !isOnline() ? 'offline' : 'error');
-    clearTimeout(retry);
     retry = setTimeout(flush, Math.min(2000 * 2 ** attempts++, 30_000));
   }
 
@@ -42,10 +59,9 @@ export function createAutosave<T>(o: {
     const sent = seq;
     set('saving');
     const r = await save(latest as T, version).catch((): SaveResult => ({ ok: false, status: 0 }));
+    if (r.ok) { version = r.version; savedSeq = sent; } // also after dispose: its final save needs the new version
     if (dead) return;
     if (r.ok) {
-      version = r.version;
-      savedSeq = sent;
       attempts = 0;
       // Newer edits arrived while this save was in flight: they are still only on this device.
       if (seq === sent) { forget(); set('saved', { savedAt: r.savedAt }); } else set('dirty');
@@ -53,7 +69,7 @@ export function createAutosave<T>(o: {
       current = r.current;
       clearTimers();
       set('conflict', { current });
-    } else fail(r.status);
+    } else fail(r.status, r.error);
   }
 
   function flush(): Promise<void> {
@@ -64,8 +80,8 @@ export function createAutosave<T>(o: {
   function change(f: T) {
     latest = f;
     seq++;
-    try { store().setItem(key, JSON.stringify({ fields: f, at: now() })); } catch { /* the server save still runs */ }
-    if (status === 'conflict' || status === 'offline' || status === 'error') return; // the dialog or the retry timer decides
+    writeLocal(key, { fields: f, at: now(), version }, storage);
+    if (status === 'conflict' || retry) return; // the dialog or the retry timer decides
     if (status === 'saved') set('dirty');
     clearTimeout(debounce);
     debounce = setTimeout(flush, debounceMs);
@@ -81,12 +97,6 @@ export function createAutosave<T>(o: {
     set('saved', { savedAt: current?.draft.savedAt });
   }
 
-  function pendingLocal(): { fields: T; at: number } | null {
-    try {
-      const v = JSON.parse(store().getItem(key) ?? 'null');
-      return v && typeof v.at === 'number' && 'fields' in v ? v : null;
-    } catch { return null; }
-  }
 
   const onOnline = () => void flush();
   if (typeof window !== 'undefined') window.addEventListener('online', onOnline);
@@ -97,12 +107,20 @@ export function createAutosave<T>(o: {
     status: () => status,
     onStatus(cb: (s: SaveStatus, info?: SaveInfo) => void) { listeners.add(cb); return () => { listeners.delete(cb); }; },
     resolveConflict,
-    pendingLocal,
+    pendingLocal: () => readLocal<T>(key, storage),
+    forget,
+    /** Leaving the editor: one last save of unsaved changes, with no retries; the device copy stays if it fails. */
     dispose() {
       dead = true;
       clearTimers();
       listeners.clear();
       if (typeof window !== 'undefined') window.removeEventListener('online', onOnline);
+      if (status === 'conflict') return;
+      queue = queue.then(async () => {
+        if (status === 'conflict' || seq === savedSeq) return;
+        const sent = seq, r = await save(latest as T, version).catch(() => null);
+        if (r?.ok) { version = r.version; savedSeq = sent; forget(); }
+      });
     },
   };
 }

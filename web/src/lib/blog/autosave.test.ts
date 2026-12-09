@@ -53,9 +53,9 @@ describe('createAutosave', () => {
   it('every change is written to storage immediately', () => {
     const { a, storage } = setup(undefined, { now: () => 42 });
     a.change('a');
-    expect(JSON.parse(storage.m.get(KEY)!)).toEqual({ fields: 'a', at: 42 });
+    expect(JSON.parse(storage.m.get(KEY)!)).toEqual({ fields: 'a', at: 42, version: 1 }); // the base version, not a clock, decides restore
     a.change('ab');
-    expect(a.pendingLocal()).toEqual({ fields: 'ab', at: 42 });
+    expect(a.pendingLocal()).toEqual({ fields: 'ab', at: 42, version: 1 });
   });
 
   it('edits made during an in-flight save are sent next and not marked saved early', async () => {
@@ -176,6 +176,93 @@ describe('createAutosave', () => {
     expect(JSON.parse(storage.m.get(KEY)!).fields).toBe('ab');
     expect(a.status()).toBe('dirty');
     await tick(1500);
+    expect(storage.m.has(KEY)).toBe(false);
+  });
+
+  it('a failure resets the typing timers, so the backoff really is 2 s', async () => {
+    const save = vi.fn(async (_f: string, v: number): Promise<SaveResult> => ok(v + 1));
+    save.mockResolvedValueOnce({ ok: false, status: 0 });
+    let release!: (r: SaveResult) => void;
+    save.mockImplementationOnce(() => new Promise((r) => { release = r; }));
+    const { a } = setup(save);
+    a.change('a');
+    await tick(1500);
+    expect(a.status()).toBe('offline');
+    await tick(2000);
+    expect(save).toHaveBeenCalledTimes(2); // the retry is in flight; typing now sets a debounce
+    a.change('ab');
+    release({ ok: false, status: 0 });
+    await tick(1999); // the debounce from 'ab' was cleared by the failure
+    expect(save).toHaveBeenCalledTimes(2);
+    await tick(2001); // 4 s backoff
+    expect(save).toHaveBeenCalledTimes(3);
+  });
+
+  it('400/404/413 are permanent: error with the code, no retry; the next change tries again', async () => {
+    const save = vi.fn(async (_f: string, v: number): Promise<SaveResult> => ok(v + 1));
+    save.mockResolvedValueOnce({ ok: false, status: 413, error: 'invalid' });
+    const { a, storage } = setup(save);
+    const info = vi.fn();
+    a.onStatus(info);
+    a.change('huge');
+    await tick(1500);
+    expect(a.status()).toBe('error');
+    expect(info).toHaveBeenLastCalledWith('error', { error: 'invalid' });
+    await tick(60_000);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(storage.m.has(KEY)).toBe(true);
+    a.change('small');
+    await tick(1500);
+    expect(save).toHaveBeenLastCalledWith('small', 1);
+    expect(a.status()).toBe('saved');
+  });
+
+  it('dispose clears timers and the online listener, and queues one last save of unsaved changes', async () => {
+    const { a, save, storage } = setup();
+    a.change('a');
+    a.dispose();
+    await tick(0);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenLastCalledWith('a', 1);
+    await tick(20_000);
+    window.dispatchEvent(new Event('online'));
+    await tick(0);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(storage.m.has(KEY)).toBe(false);
+  });
+
+  it('dispose during an in-flight save sends the newer edits once with the new version; no final save when saved or in conflict', async () => {
+    let release!: (r: SaveResult) => void;
+    const save = vi.fn((_f: string, v: number): Promise<SaveResult> => Promise.resolve(ok(v + 1)));
+    save.mockImplementationOnce(() => new Promise((r) => { release = r; }));
+    const { a } = setup(save);
+    a.change('a');
+    await tick(1500);
+    a.change('ab');
+    a.dispose();
+    release(ok(2));
+    await tick(30_000);
+    expect(save.mock.calls).toEqual([['a', 1], ['ab', 2]]);
+
+    const clean = setup();
+    clean.a.change('x');
+    await tick(1500);
+    clean.a.dispose();
+    await tick(0);
+    expect(clean.save).toHaveBeenCalledTimes(1);
+
+    const c = setup(vi.fn(async (): Promise<SaveResult> => ({ ok: false, status: 409, current: { version: 3 } as AdminArticle })));
+    c.a.change('x');
+    await tick(1500);
+    c.a.dispose();
+    await tick(30_000);
+    expect(c.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('forget() removes the stored copy', () => {
+    const { a, storage } = setup();
+    a.change('a');
+    a.forget();
     expect(storage.m.has(KEY)).toBe(false);
   });
 });

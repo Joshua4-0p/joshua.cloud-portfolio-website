@@ -1,8 +1,7 @@
 'use client';
-import Link from 'next/link';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { adminPost, blogApi } from '@/lib/blog/api';
-import { createAutosave, type Autosave, type SaveResult, type SaveStatus } from '@/lib/blog/autosave';
+import { createAutosave, readLocal, removeLocal, writeLocal, type Autosave, type SaveResult, type SaveStatus } from '@/lib/blog/autosave';
 import { uploadImage } from '@/lib/blog/images';
 import { renderArticle } from '@/lib/blog/markdown';
 import { countWords, isMediaUrl, LIMITS } from '@/lib/blog/rules';
@@ -24,6 +23,8 @@ import RestorePrompt from './RestorePrompt';
 export interface Draft { fields: ArticleFields; originallyPublishedAt: string }
 export type Toast = (text: string, error?: boolean) => void;
 
+/** The device copy of a new article until its POST returns an id. */
+const NEW_KEY = 'blog.draft.new';
 const EMPTY: Draft = { fields: { title: '', description: '', body: '', categories: [], tags: [] }, originallyPublishedAt: '' };
 const articlePath = (id: string) => `/admin/articles/${encodeURIComponent(id)}`;
 /** Key-order-independent JSON, to tell whether the device copy differs from the server's draft. */
@@ -38,7 +39,7 @@ const putDraft = async (id: string, d: Draft, version: number): Promise<SaveResu
     method: 'PUT', auth: true, ifMatch: version,
     body: JSON.stringify({ fields: d.fields, originallyPublishedAt: d.originallyPublishedAt || null }),
   });
-  return r.ok ? { ok: true, ...r.data } : { ok: false, status: r.status, current: (r.body as { current?: AdminArticle } | undefined)?.current };
+  return r.ok ? { ok: true, ...r.data } : { ok: false, status: r.status, error: r.error, current: (r.body as { current?: AdminArticle } | undefined)?.current };
 };
 
 const field = 'mt-2 w-full rounded border rule bg-transparent px-3 py-2';
@@ -52,7 +53,11 @@ export default function Editor({ id: openId, onCreate }: { id: string | null; on
   const [loadError, setLoadError] = useState(false);
   const [saving, setSaving] = useState<{ status: SaveStatus; savedAt?: string }>({ status: 'saved' });
   const [conflict, setConflict] = useState<{ theirs: AdminArticle; open: boolean } | null>(null);
-  const [restore, setRestore] = useState<Draft | null>(null);
+  // A new article's device copy (kept before its POST returned) is offered again on the next ?new=1.
+  const [restore, setRestore] = useState<{ local: Draft; older: boolean } | null>(() => {
+    const local = openId ? null : readLocal<Draft>(NEW_KEY);
+    return local && { local: local.fields, older: false };
+  });
   const [uploads, setUploads] = useState(0);
   const [tab, setTab] = useState<'write' | 'preview'>('write');
   const [toastMsg, setToastMsg] = useState<{ text: string; error?: boolean } | null>(null);
@@ -60,6 +65,7 @@ export default function Editor({ id: openId, onCreate }: { id: string | null; on
   const auto = useRef<Autosave<Draft> | null>(null);
   const created = useRef<Promise<string | null> | null>(openId ? Promise.resolve(openId) : null);
   const gone = useRef(false);
+  const createRetry = useRef<{ timer?: ReturnType<typeof setTimeout>; tries: number }>({ tries: 0 });
   const pending = useRef(new Set<string>()); // upload placeholders in flight
   const ta = useRef<HTMLTextAreaElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
@@ -81,12 +87,17 @@ export default function Editor({ id: openId, onCreate }: { id: string | null; on
     a.onStatus((status, info) => {
       setSaving((s) => ({ status, savedAt: info?.savedAt ?? s.savedAt }));
       if (info?.current) setConflict({ theirs: info.current, open: true });
+      if (info?.error) toast(`Could not save the draft (${info.error}). It is kept on this device.`, true);
     });
     auto.current = a;
     return a;
   }
 
-  useEffect(() => () => { gone.current = true; auto.current?.dispose(); }, []);
+  useEffect(() => {
+    gone.current = false; // StrictMode remounts after a simulated unmount
+    const retry = createRetry.current;
+    return () => { gone.current = true; clearTimeout(retry.timer); retry.timer = undefined; auto.current?.dispose(); };
+  }, []);
 
   useEffect(() => {
     if (!openId) return;
@@ -97,10 +108,13 @@ export default function Editor({ id: openId, onCreate }: { id: string | null; on
       const server = load(r.data);
       const a = start(openId, r.data.version);
       setSaving({ status: 'saved', savedAt: r.data.draft.savedAt });
+      // Offered whenever the device copy differs: the base version, not the device clock, says whether it is stale.
       const local = a.pendingLocal();
-      if (local && local.at > Date.parse(r.data.draft.savedAt) && canon(local.fields) !== canon(server)) setRestore(local.fields);
+      if (local && canon(local.fields) !== canon(server)) setRestore({ local: local.fields, older: (local.version ?? 0) < r.data.version });
+      else if (local) a.forget();
     });
     return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per opened article; load/start only set state
   }, [openId]);
 
   /** The article's id; a new article is created by its first edit. Edits made meanwhile stay in `ref` and are saved after. */
@@ -108,9 +122,12 @@ export default function Editor({ id: openId, onCreate }: { id: string | null; on
     return (created.current ??= blogApi<AdminArticle>('/admin/articles', { method: 'POST', auth: true, body: '{}' }).then((r) => {
       if (gone.current) return null;
       if (!r.ok) {
+        // One retry chain with backoff (2/4/8 s, capped at 30 s), whatever the typing does meanwhile.
         created.current = null;
         setSaving({ status: r.status === 0 ? 'offline' : 'error' });
-        setTimeout(() => { if (!gone.current && !auto.current) void ensureId(); }, 5000);
+        const retry = createRetry.current;
+        clearTimeout(retry.timer);
+        retry.timer = setTimeout(() => { retry.timer = undefined; void ensureId(); }, Math.min(2000 * 2 ** retry.tries++, 30_000));
         return null;
       }
       const a = start(r.data.id, r.data.version);
@@ -119,6 +136,7 @@ export default function Editor({ id: openId, onCreate }: { id: string | null; on
       // Not router.replace: the page keys the Editor on its id, and a remount would drop what is being typed.
       history.replaceState(null, '', `?id=${encodeURIComponent(r.data.id)}`);
       a.change(ref.current!);
+      removeLocal(NEW_KEY); // now under blog.draft.<id>
       return r.data.id;
     }));
   }
@@ -132,19 +150,36 @@ export default function Editor({ id: openId, onCreate }: { id: string | null; on
     ref.current = next;
     setDraft(next);
     setMeta((m) => (m?.status === 'published' ? { ...m, hasUnpublishedChanges: true } : m));
-    if (auto.current) auto.current.change(next);
-    else { setSaving({ status: 'dirty' }); void ensureId(); }
+    if (auto.current) return auto.current.change(next);
+    writeLocal(NEW_KEY, { fields: next, at: Date.now() }); // safe on the device before the article exists
+    if (created.current || createRetry.current.timer) return; // a POST is in flight or a retry is pending
+    setSaving({ status: 'dirty' });
+    void ensureId();
   }
 
-  /** "Save draft" and the save before publishing: the same queue as autosave, so two PUTs never race. */
-  async function save(): Promise<boolean> {
+  /**
+   * "Save draft" and the save before publishing: the same queue as autosave, so two PUTs never race.
+   * Typing during the flush leaves 'dirty': fine for Save draft; publishing flushes again (bounded) and needs 'saved'.
+   */
+  async function save(forPublish = false): Promise<boolean> {
     const a = auto.current;
     if (!a) return false;
     await a.flush();
+    for (let i = 0; forPublish && i < 3 && (a.status() === 'dirty' || a.status() === 'saving'); i++) await a.flush();
     const s = a.status();
+    if (s === 'saved' || (!forPublish && s === 'dirty')) return true;
     if (s === 'conflict') setConflict((c) => c && { ...c, open: true });
-    else if (s !== 'saved') toast('Could not save the draft. It is kept on this device and saving retries automatically.', true);
-    return s === 'saved';
+    else toast(forPublish && s === 'dirty' ? 'Still saving your latest changes. Try again in a moment.'
+      : 'Could not save the draft. It is kept on this device and saving retries automatically.', true);
+    return false;
+  }
+
+  /** Discard hides the prompt; it deletes the device copy only when nothing newer is waiting to be saved. */
+  function discard() {
+    setRestore(null);
+    if (saving.status !== 'saved') return;
+    if (auto.current) auto.current.forget();
+    else removeLocal(NEW_KEY);
   }
 
   async function resolve(choice: 'mine' | 'theirs') {
@@ -245,23 +280,26 @@ export default function Editor({ id: openId, onCreate }: { id: string | null; on
   const body = draft?.fields.body ?? '';
   const html = useMemo(() => (tab === 'preview' ? renderArticle(body, { mediaHost: MEDIA_HOST }) : ''), [tab, body]);
 
-  if (loadError) return <p role="alert" className="text-copper-hi">Could not load this article. <Link href="/" className="underline">Back to articles</Link></p>;
+  // Plain <a> links out of the editor: a full page load, so leaving with unsaved changes asks first (beforeunload).
+  // eslint-disable-next-line @next/next/no-html-link-for-pages
+  if (loadError) return <p role="alert" className="text-copper-hi">Could not load this article. <a href="/#articles" className="underline">Back to articles</a></p>;
   if (!draft || !meta) return <p className="text-bone/70" aria-live="polite">Loading the article…</p>;
   const f = draft.fields;
   const words = countWords(f.description);
+  const bytes = new TextEncoder().encode(f.body).length;
   const cover = f.coverImage;
 
   return (
     <div className="mx-auto max-w-4xl">
       <h1 className="sr-only">Edit article</h1>
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <Link href="/" className="font-mono text-sm hover:text-copper-hi">← Articles</Link>
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- see above */}
+        <a href="/#articles" className="font-mono text-sm hover:text-copper-hi">← Articles</a>
         <span data-testid="status-badge" className="rounded-full border border-copper/50 px-3 py-1 font-mono text-xs text-copper-hi">{badge(meta)}</span>
       </div>
       {restore && (
-        <RestorePrompt local={restore}
-          onRestore={() => { setRestore(null); commit(restore); }}
-          onDiscard={() => { setRestore(null); try { localStorage.removeItem(`blog.draft.${id}`); } catch { /* nothing stored */ } }} />
+        <RestorePrompt local={restore.local} older={restore.older} onDiscard={discard}
+          onRestore={() => { setRestore(null); commit(restore.local); }} />
       )}
 
       <div className="mt-6 flex flex-wrap items-center gap-3">
@@ -318,6 +356,7 @@ export default function Editor({ id: openId, onCreate }: { id: string | null; on
             onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
             onDrop={(e) => { const files = [...e.dataTransfer.files]; if (files.length) { e.preventDefault(); insertImages(files); } }}
             className={`${field} mt-0 rounded-t-none font-mono text-sm leading-relaxed`} />
+          <span className={`mt-1 block text-right font-mono text-xs ${bytes > LIMITS.bodyBytes ? 'text-copper-hi' : 'text-ash'}`}>{Math.ceil(bytes / 1000)} / {LIMITS.bodyBytes / 1000} KB</span>
         </div>
       </div>
 

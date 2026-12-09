@@ -34,7 +34,7 @@ function Dialog({ title, confirm, onConfirm, onClose, children }: {
 
 export default function PublishBar({ id, draft, meta, uploads, save, setMeta, toast }: {
   id: string; draft: Draft; meta: Meta; uploads: number;
-  save: () => Promise<boolean>; setMeta: (m: Meta) => void; toast: Toast;
+  save: (forPublish?: boolean) => Promise<boolean>; setMeta: (m: Meta) => void; toast: Toast;
 }) {
   const router = useRouter();
   const [errors, setErrors] = useState<string[]>([]);
@@ -68,7 +68,7 @@ export default function PublishBar({ id, draft, meta, uploads, save, setMeta, to
 
   const publish = (notifySubscribers: boolean, done: string) => run(done, async () => {
     // Publishing copies the server's draft: never while it is behind, offline or in conflict.
-    if (!(await save())) return false;
+    if (!(await save(true))) return false;
     const r = await blogApi<{ slug: string }>(`${path}/publish`, { method: 'POST', auth: true, body: JSON.stringify({ notify: notifySubscribers }) });
     if (!r.ok) {
       const listed = (r.body as { errors?: unknown } | undefined)?.errors;
@@ -114,7 +114,7 @@ export default function PublishBar({ id, draft, meta, uploads, save, setMeta, to
         </div>
       )}
       <div className="flex flex-wrap items-center gap-3">
-        <button type="button" className={ghost} disabled={busy} onClick={() => void run('Draft saved.', save)}>Save draft</button>
+        <button type="button" className={ghost} disabled={busy} onClick={() => void run('Draft saved.', () => save())}>Save draft</button>
         {!live && (
           <button type="button" className={button} disabled={busy}
             onClick={() => { if (check()) { setNotify(!everPublished && !draft.originallyPublishedAt); setDialog('publish'); } }}>Publish</button>

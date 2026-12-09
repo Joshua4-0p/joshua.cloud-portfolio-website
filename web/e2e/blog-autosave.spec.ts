@@ -50,6 +50,7 @@ test('offline then online syncs', async ({ page, context }) => {
   await context.setOffline(true);
   await body(page).fill('Written on a train.');
   await expect(indicator(page)).toHaveText('Offline — saved on this device');
+  await page.waitForTimeout(2600); // past the 2 s retry: the next one is 4 s away
   expect(db.calls.filter((c) => c.startsWith('PUT'))).toEqual([]);
   await context.setOffline(false); // the online event saves at once, not after the backoff
   await expect(indicator(page)).toHaveText(SAVED, { timeout: 1500 });
@@ -100,4 +101,71 @@ test('load the newer version replaces the text in this tab', async ({ page }) =>
   await body(page).fill('Theirs, then mine.');
   await expect(indicator(page)).toHaveText(SAVED);
   expect(a.draft.body).toBe('Theirs, then mine.');
+});
+
+const seed = (page: Page, key: string, copy: object) =>
+  page.addInitScript(([k, v]) => { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.setItem(k, v); } }, [key, JSON.stringify(copy)]);
+const stored = (page: Page, key = 'blog.draft.a1') => page.evaluate((k) => localStorage.getItem(k), key);
+
+test('restore is offered by content and version, not the device clock; Discard keeps newer typing', async ({ page }) => {
+  await backend(page, [art('a1', READY, { version: 3 })]);
+  // made on version 1, with a device clock far behind the server
+  await seed(page, 'blog.draft.a1', { fields: { fields: { ...READY, tags: [], body: 'Offline words.' }, originallyPublishedAt: '' }, at: 0, version: 1 });
+  await open(page);
+  const prompt = page.getByRole('region', { name: 'Restore unsaved changes from this device?' });
+  await expect(prompt).toContainText('Offline words.');
+  await expect(prompt).toContainText('made on an older version');
+  await body(page).fill('Typed before choosing.');
+  await prompt.getByRole('button', { name: 'Discard' }).click();
+  await expect(prompt).toHaveCount(0);
+  expect(JSON.parse((await stored(page))!).fields.fields.body).toBe('Typed before choosing.'); // not deleted while unsaved
+  await expect(indicator(page)).toHaveText(SAVED);
+  expect(await stored(page)).toBeNull();
+});
+
+test('Discard right away removes the device copy', async ({ page }) => {
+  await backend(page, [art('a1', READY)]);
+  await seed(page, 'blog.draft.a1', { fields: { fields: { ...READY, tags: [], body: 'Old idea.' }, originallyPublishedAt: '' }, at: 0, version: 1 });
+  await open(page);
+  const prompt = page.getByRole('region', { name: 'Restore unsaved changes from this device?' });
+  await expect(prompt).not.toContainText('older version');
+  await prompt.getByRole('button', { name: 'Discard' }).click();
+  expect(await stored(page)).toBeNull();
+});
+
+test('a new article typed while its creation fails is kept on the device, retried once at a time, and restorable', async ({ page }) => {
+  const db = await backend(page, []);
+  let posts = 0, down = true;
+  await page.route(API, (r) => {
+    if (r.request().method() !== 'POST' || new URL(r.request().url()).pathname !== '/admin/articles') return r.fallback();
+    posts++;
+    return down ? r.abort() : r.fallback();
+  });
+  await page.goto('/edit/?new=1');
+  await body(page).pressSequentially('Draft from a plane.');
+  await expect(indicator(page)).toHaveText('Offline — saved on this device');
+  expect(posts).toBe(1); // one POST, not one per keystroke
+  expect(JSON.parse((await stored(page, 'blog.draft.new'))!).fields.fields.body).toBe('Draft from a plane.');
+
+  page.on('dialog', (d) => void d.accept()); // the leave-page prompt
+  await page.reload();
+  const prompt = page.getByRole('region', { name: 'Restore unsaved changes from this device?' });
+  await expect(prompt).toContainText('Draft from a plane.');
+  down = false;
+  await prompt.getByRole('button', { name: 'Restore' }).click();
+  await expect(page).toHaveURL(/\/edit\/\?id=n1$/);
+  await expect(indicator(page)).toHaveText(SAVED);
+  expect(db.articles.get('n1')!.draft.body).toBe('Draft from a plane.');
+  expect(await stored(page, 'blog.draft.new')).toBeNull();
+});
+
+test('leaving by "← Articles" with unsaved changes asks first', async ({ page }) => {
+  await backend(page, [art('a1', READY)]);
+  await open(page);
+  await body(page).fill('Not saved yet.');
+  let asked = '';
+  page.once('dialog', (d) => { asked = d.type(); void d.dismiss(); }); // stay on the page
+  await page.getByRole('link', { name: '← Articles' }).click();
+  await expect.poll(() => asked).toBe('beforeunload');
+  await expect(body(page)).toHaveValue('Not saved yet.');
 });

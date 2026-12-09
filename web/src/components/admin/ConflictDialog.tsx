@@ -32,8 +32,8 @@ export default function ConflictDialog({ mine, theirs, onChoose, onClose }: {
       )}
       <div className="mt-6 flex flex-wrap justify-end gap-3">
         <button type="button" className={ghost} aria-pressed={compare} onClick={() => setCompare(!compare)}>Compare side by side</button>
-        <button type="button" className={ghost} onClick={() => onChoose('theirs')}>Load the newer version</button>
-        <button type="button" className={button} onClick={() => onChoose('mine')}>Keep mine (overwrite)</button>
+        <button type="button" className={ghost} onClick={() => { ref.current?.close(); onChoose('theirs'); }}>Load the newer version</button>
+        <button type="button" className={button} onClick={() => { ref.current?.close(); onChoose('mine'); }}>Keep mine (overwrite)</button>
       </div>
     </dialog>
   );
