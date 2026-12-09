@@ -14,8 +14,9 @@ export const slugify = (title: string): string =>
 export const countWords = (s: string): number => s.trim().split(/\s+/).filter(Boolean).length;
 export const readingMinutes = (md: string): number => Math.max(1, Math.round(countWords(md) / 230));
 
-export const imageUrls = (md: string): string[] =>
-  [...md.matchAll(/!\[[^\]]*\]\(\s*<?([^)\s>]+)/g)].map(m => m[1]);
+/** A Markdown image: group 1 is `![alt](` (with an optional `<`), group 2 the URL. */
+export const IMAGE_RE = /(!\[[^\]]*\]\(\s*<?)([^)\s>]+)/g;
+export const imageUrls = (md: string): string[] => [...md.matchAll(IMAGE_RE)].map(m => m[2]);
 
 export function isMediaUrl(url: string, mediaHost: string): boolean {
   try {

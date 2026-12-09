@@ -4,7 +4,8 @@ import Link from 'next/link';
 import { blogApi } from '@/lib/blog/api';
 import type { AdminArticle, Category, Series } from '@/lib/blog/types';
 import BuildStatus from './BuildStatus';
-import { button, ghost } from './AdminShell';
+import MarkdownUpload from './MarkdownUpload';
+import { button } from './AdminShell';
 
 type Status = AdminArticle['status'];
 const TABS: [Status, string][] = [['draft', 'Drafts'], ['published', 'Published'], ['unlisted', 'Unpublished']];
@@ -49,8 +50,7 @@ export default function ArticleList() {
           <BuildStatus />
           {/* The editor creates the article on its first edit, so an abandoned "New article" leaves nothing behind. */}
           <Link href="/edit/?new=1" className={button}>New article</Link>
-          {/* Task 20 wires the Markdown import here. */}
-          <button type="button" className={`${ghost} disabled:opacity-60`} disabled title="Arrives with Markdown import">Upload Markdown</button>
+          <MarkdownUpload />
         </div>
       </div>
 

@@ -4,7 +4,8 @@ import { adminPost, blogApi } from '@/lib/blog/api';
 import { createAutosave, readLocal, removeLocal, writeLocal, type Autosave, type SaveResult, type SaveStatus } from '@/lib/blog/autosave';
 import { uploadImage } from '@/lib/blog/images';
 import { renderArticle } from '@/lib/blog/markdown';
-import { countWords, isMediaUrl, LIMITS } from '@/lib/blog/rules';
+import { imageKinds } from '@/lib/blog/frontmatter';
+import { countWords, IMAGE_RE, isMediaUrl, LIMITS } from '@/lib/blog/rules';
 import { applyFormat, insertAt, type Edit, type Format } from '@/lib/blog/toolbar';
 import type { AdminArticle, ArticleFields } from '@/lib/blog/types';
 import ArticleBody from '@/components/blog/ArticleBody';
@@ -42,6 +43,10 @@ const putDraft = async (id: string, d: Draft, version: number): Promise<SaveResu
   return r.ok ? { ok: true, ...r.data } : { ok: false, status: r.status, error: r.error, current: (r.body as { current?: AdminArticle } | undefined)?.current };
 };
 
+/** Images (body and cover) not on the media CDN: what "Copy to my storage" imports. */
+const offsiteImages = (f: ArticleFields) =>
+  [...new Set([f.coverImage, ...imageKinds(f.body).webImages])].filter((u): u is string => !!u && !isMediaUrl(u, MEDIA_HOST));
+
 const field = 'mt-2 w-full rounded border rule bg-transparent px-3 py-2';
 const label = 'font-mono text-xs tracking-[0.1em] text-ash';
 const IMAGE_TYPES = 'image/jpeg,image/png,image/webp,image/gif';
@@ -59,6 +64,7 @@ export default function Editor({ id: openId, onCreate }: { id: string | null; on
     return local && { local: local.fields, older: false };
   });
   const [uploads, setUploads] = useState(0);
+  const [copying, setCopying] = useState(false);
   const [tab, setTab] = useState<'write' | 'preview'>('write');
   const [toastMsg, setToastMsg] = useState<{ text: string; error?: boolean } | null>(null);
   const ref = useRef<Draft | null>(openId ? null : EMPTY);
@@ -70,6 +76,8 @@ export default function Editor({ id: openId, onCreate }: { id: string | null; on
   const ta = useRef<HTMLTextAreaElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
   const coverInput = useRef<HTMLInputElement>(null);
+  const localInput = useRef<HTMLInputElement>(null);
+  const localPath = useRef(''); // the local image path the "Upload this image" picker replaces
   const uid = useId();
 
   const toast: Toast = (text, error) => setToastMsg({ text, error });
@@ -216,17 +224,48 @@ export default function Editor({ id: openId, onCreate }: { id: string | null; on
     t.setSelectionRange(r.selStart, r.selEnd);
   }
 
-  /** Swaps an upload placeholder wherever it now is, keeping the owner's cursor where it was. */
-  function replaceInBody(from: string, to: string) {
-    const t = ta.current!;
-    const i = t.value.indexOf(from);
-    if (i < 0) return;
-    const end = i + from.length, d = to.length - from.length;
+  /** Replaces body[i, end) with `to`, keeping the owner's cursor where it was. */
+  function spliceBody(i: number, end: number, to: string) {
+    const t = ta.current!, d = to.length - (end - i);
     const fix = (x: number) => (x >= end ? x + d : x > i ? i + to.length : x);
     const [a, b] = [fix(t.selectionStart), fix(t.selectionEnd)];
     t.setRangeText(to, i, end);
     t.setSelectionRange(a, b);
     edit({ body: t.value });
+  }
+
+  /** Swaps an upload placeholder wherever it now is. */
+  function replaceInBody(from: string, to: string) {
+    const i = ta.current!.value.indexOf(from);
+    if (i >= 0) spliceBody(i, i + from.length, to);
+  }
+
+  /** Points every Markdown image with exactly this URL at `to`; last first, so earlier offsets stay valid. */
+  function swapImage(from: string, to: string) {
+    for (const m of [...ta.current!.value.matchAll(IMAGE_RE)].reverse())
+      if (m[2] === from) spliceBody(m.index + m[1].length, m.index + m[0].length, to);
+  }
+
+  /** "Copy to my storage": each off-CDN image (body and cover) through /admin/images/import; one failure stops none. */
+  async function copyToStorage() {
+    const urls = offsiteImages(ref.current!.fields);
+    setCopying(true);
+    setUploads((n) => n + 1);
+    const aid = await ensureId();
+    const failed: string[] = [];
+    await Promise.all(urls.map(async (u) => {
+      try {
+        if (!aid) throw new Error('no article');
+        const { publicUrl } = await adminPost('/admin/images/import', { articleId: aid, url: u }) as { publicUrl: string };
+        if (ref.current!.fields.coverImage === u) edit({ coverImage: publicUrl });
+        swapImage(u, publicUrl);
+      } catch { failed.push(u); }
+    }));
+    setCopying(false);
+    setUploads((n) => n - 1);
+    toast(failed.length
+      ? `Could not copy ${failed.length} of ${urls.length} images: ${failed.join(', ')}. Upload them yourself or remove them.`
+      : `Copied ${urls.length} image${urls.length === 1 ? '' : 's'} to your storage.`, failed.length > 0);
   }
 
   function format(f: Format) {
@@ -252,12 +291,13 @@ export default function Editor({ id: openId, onCreate }: { id: string | null; on
     }
   }
 
-  async function uploadCover(file: File) {
+  /** Uploads one image, then hands its public URL to `place` (the cover, or a local path in the body). */
+  async function uploadOne(file: File, place: (publicUrl: string) => void) {
     setUploads((n) => n + 1);
     try {
       const aid = await ensureId();
       if (!aid) throw new Error('Could not create the article. Try again.');
-      edit({ coverImage: (await uploadImage(aid, file, adminPost)).publicUrl });
+      place((await uploadImage(aid, file, adminPost)).publicUrl);
     }
     catch (e) { toast((e as Error).message, true); }
     finally { setUploads((n) => n - 1); }
@@ -288,6 +328,8 @@ export default function Editor({ id: openId, onCreate }: { id: string | null; on
   const words = countWords(f.description);
   const bytes = new TextEncoder().encode(f.body).length;
   const cover = f.coverImage;
+  const offsite = offsiteImages(f);
+  const { localImages } = imageKinds(f.body);
 
   return (
     <div className="mx-auto max-w-4xl">
@@ -300,6 +342,34 @@ export default function Editor({ id: openId, onCreate }: { id: string | null; on
       {restore && (
         <RestorePrompt local={restore.local} older={restore.older} onDiscard={discard}
           onRestore={() => { setRestore(null); commit(restore.local); }} />
+      )}
+      {(offsite.length > 0 || localImages.length > 0) && (
+        <div className="mt-6 space-y-3 rounded border border-dashed border-copper px-4 py-3 text-sm">
+          {offsite.length > 0 && (
+            <p className="flex flex-wrap items-center gap-3">
+              {offsite.length} {offsite.length === 1 ? 'image is' : 'images are'} hosted elsewhere —
+              <button type="button" className={ghost} disabled={copying} onClick={() => void copyToStorage()}>
+                {copying ? 'Copying…' : 'Copy to my storage'}
+              </button>
+            </p>
+          )}
+          {localImages.length > 0 && (
+            <ul aria-label="Images with a local path" className="space-y-2">
+              {localImages.map((p) => (
+                <li key={p} className="flex flex-wrap items-center gap-3">
+                  <code className="break-all font-mono">{p}</code>
+                  <button type="button" className={ghost} aria-label={`Upload this image: ${p}`}
+                    onClick={() => { localPath.current = p; localInput.current?.click(); }}>Upload this image</button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <input ref={localInput} type="file" accept={IMAGE_TYPES} hidden onChange={(e) => {
+            const file = e.target.files?.[0], path = localPath.current;
+            e.target.value = '';
+            if (file) void uploadOne(file, (url) => swapImage(path, url));
+          }} />
+        </div>
       )}
 
       <div className="mt-6 flex flex-wrap items-center gap-3">
@@ -321,13 +391,13 @@ export default function Editor({ id: openId, onCreate }: { id: string | null; on
           <p className={label}>Cover image (optional)</p>
           {cover && (isMediaUrl(cover, MEDIA_HOST)
             ? <img src={cover} alt="Cover" className="mt-2 max-h-48 rounded border rule" />
-            : <p className="mt-2 inline-block border border-dashed border-copper px-3 py-2 font-mono text-sm text-copper-hi">Cover hosted elsewhere · Copy to my storage</p>)}
+            : <p className="mt-2 inline-block border border-dashed border-copper px-3 py-2 font-mono text-sm text-copper-hi">Cover hosted elsewhere (copy it to your storage above)</p>)}
           <div className="mt-2 flex gap-2">
             <button type="button" className={ghost} onClick={() => coverInput.current?.click()}>{cover ? 'Replace cover' : 'Upload cover'}</button>
             {cover && <button type="button" className={ghost} onClick={() => edit({ coverImage: undefined })}>Remove cover</button>}
           </div>
           <input ref={coverInput} type="file" accept={IMAGE_TYPES} hidden
-            onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void uploadCover(file); }} />
+            onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void uploadOne(file, (coverImage) => edit({ coverImage })); }} />
         </div>
 
         <label className="block">

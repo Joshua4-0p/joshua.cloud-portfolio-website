@@ -77,7 +77,7 @@ const rehypeOffCdnImages: Plugin<[string], HRoot> = (host) => tree => {
     parent.children[index] = {
       type: 'element', tagName: 'span',
       properties: { className: ['inline-block', 'border', 'border-dashed', 'border-copper', 'px-3', 'py-2', 'font-mono', 'text-sm', 'text-copper-hi'] },
-      // Task 20 turns "Copy to my storage" into the import action.
+      // The editor's "Copy to my storage" banner imports them.
       children: [{ type: 'text', value: src ? `${alt ? `${alt} · ` : ''}Copy to my storage` : alt || 'Image' }],
     };
   });

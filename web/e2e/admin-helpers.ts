@@ -47,6 +47,7 @@ export async function backend(page: Page | BrowserContext, articles: Art[], s3: 
     calls: [] as string[],
     bodies: [] as { call: string; body: Record<string, unknown> }[],
   };
+  let created = 0, imports = 0;
   await page.route(API, async (route) => {
     const req = route.request();
     const p = new URL(req.url()).pathname, m = req.method();
@@ -57,7 +58,12 @@ export async function backend(page: Page | BrowserContext, articles: Art[], s3: 
     const id = p.split('/')[3];
     const a = db.articles.get(id);
     if (call === 'GET /admin/articles') return ok({ items: [...db.articles.values()] });
-    if (call === 'POST /admin/articles') { const n = art('n1'); db.articles.set('n1', n); return ok(n, 201); }
+    if (call === 'POST /admin/articles') {
+      const nid = `n${++created}`; // n1 for the first new article, as the editor specs expect
+      const n = art(nid, body.fields, body.originallyPublishedAt ? { originallyPublishedAt: body.originallyPublishedAt } : {});
+      db.articles.set(nid, n);
+      return ok(n, 201);
+    }
     if (call === 'GET /admin/series') return ok({ items: db.series });
     if (call === 'POST /admin/series') { const s = { id: `s${db.series.length + 1}`, slug: 'x', name: body.name }; db.series.push(s); return ok(s, 201); }
     if (call === 'GET /admin/categories') return ok({ items: db.categories });
@@ -67,6 +73,11 @@ export async function backend(page: Page | BrowserContext, articles: Art[], s3: 
     {
       const key = `articles/a1/${body.contentType === 'image/gif' ? `g${body.bytes}.gif` : 'img1.webp'}`; // GIFs keep their size
       return ok({ url: 'https://media-bucket.s3.us-east-1.amazonaws.com/', fields: { key }, publicUrl: `https://media.example.com/${key}`, key });
+    }
+    if (call === 'POST /admin/images/import') { // a URL containing "broken" fails, like an unreachable host
+      if (String(body.url).includes('broken')) return ok({ error: 'invalid' }, 400);
+      const key = `articles/${body.articleId}/imp${++imports}.webp`;
+      return ok({ publicUrl: `https://media.example.com/${key}`, key });
     }
     if (m === 'DELETE' && p.startsWith('/admin/categories/')) return ok({ error: 'conflict', inUse: 2 }, 409);
     if (m === 'PUT' && /\/admin\/series\/\w+\/order/.test(p)) return ok({ articleIds: body.articleIds });
