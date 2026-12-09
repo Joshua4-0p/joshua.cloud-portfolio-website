@@ -23,17 +23,6 @@ export type Toast = (text: string, error?: boolean) => void;
 const field = 'mt-2 w-full rounded border rule bg-transparent px-3 py-2';
 const label = 'font-mono text-xs tracking-[0.1em] text-ash';
 const IMAGE_TYPES = 'image/jpeg,image/png,image/webp,image/gif';
-const esc = (s: string) => s.replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
-/** Preview: images not on the media CDN are blocked by CSP anyway, so they show as a placeholder instead. */
-const previewHtml = (md: string) => renderArticle(md).replace(/<img\b[^>]*>/g, (tag) => {
-  const src = /\ssrc="([^"]*)"/.exec(tag)?.[1] ?? '';
-  if (src && isMediaUrl(src.replace(/&#x26;|&amp;/g, '&'), MEDIA_HOST)) return tag;
-  const alt = esc(/\salt="([^"]*)"/.exec(tag)?.[1] ?? '');
-  // Task 20 turns "Copy to my storage" into the import action.
-  return `<span class="inline-block border border-dashed border-copper px-3 py-2 font-mono text-sm text-copper-hi">${src ? `${alt ? `${alt} · ` : ''}Copy to my storage` : alt || 'Image'}</span>`;
-});
-
 export default function Editor({ id }: { id: string }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [meta, setMeta] = useState<Meta | null>(null);
@@ -45,6 +34,7 @@ export default function Editor({ id }: { id: string }) {
   const ref = useRef<Draft | null>(null);
   const version = useRef(0);
   const edits = useRef(0);
+  const pending = useRef(new Set<string>()); // upload placeholders in flight
   const ta = useRef<HTMLTextAreaElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
   const coverInput = useRef<HTMLInputElement>(null);
@@ -140,13 +130,16 @@ export default function Editor({ id }: { id: string }) {
 
   function insertImages(files: File[]) {
     for (const file of files) {
-      const ph = `![Uploading ${file.name}…]()`;
+      // Unique per upload: same-name files (two pasted image.png) must each come back to their own spot.
+      let ph = `![Uploading ${file.name}…]()`;
+      for (let n = 2; pending.current.has(ph) || ta.current!.value.includes(ph); n++) ph = `![Uploading ${file.name} (${n})…]()`;
+      pending.current.add(ph);
       apply(insertAt(ta.current!.value, ta.current!.selectionEnd, ph));
       setUploads((n) => n + 1);
       uploadImage(id, file, adminPost)
         .then(({ publicUrl, alt }) => replaceInBody(ph, `![${alt.replace(/[[\]]/g, '')}](${publicUrl})`),
           (e: Error) => { replaceInBody(ph, ''); toast(e.message, true); })
-        .finally(() => setUploads((n) => n - 1));
+        .finally(() => { pending.current.delete(ph); setUploads((n) => n - 1); });
     }
   }
 
@@ -172,7 +165,7 @@ export default function Editor({ id }: { id: string }) {
   }
 
   const body = draft?.fields.body ?? '';
-  const html = useMemo(() => (tab === 'preview' ? previewHtml(body) : ''), [tab, body]);
+  const html = useMemo(() => (tab === 'preview' ? renderArticle(body, { mediaHost: MEDIA_HOST }) : ''), [tab, body]);
 
   if (loadError) return <p role="alert" className="text-copper-hi">Could not load this article. <Link href="/" className="underline">Back to articles</Link></p>;
   if (!draft || !meta) return <p className="text-bone/70" aria-live="polite">Loading the article…</p>;

@@ -71,3 +71,21 @@ describe('scroll boxes', () => {
       /^<div class="table-scroll" role="region" aria-label="Table" tabindex="0" data-lenis-prevent><table>[\s\S]*<\/table><\/div>$/);
   });
 });
+
+describe('renderArticle with mediaHost (editor preview)', () => {
+  const host = 'media.example.com';
+  const parse = (html: string) => new DOMParser().parseFromString(`<div>${html}</div>`, 'text/html').body;
+  it('keeps media images', () =>
+    expect(parse(renderArticle('![a](https://media.example.com/x.webp)', { mediaHost: host })).querySelector('img')?.getAttribute('src'))
+      .toBe('https://media.example.com/x.webp'));
+  it('swaps other images for an inert placeholder, even with a hostile alt', () => {
+    const html = renderArticle('![x><details open ontoggle=alert(1)>y](https://evil.example/a.png)', { mediaHost: host });
+    const b = parse(html);
+    expect(b.querySelector('img, details, [ontoggle]')).toBeNull();
+    expect(html).not.toMatch(/<details/); // only as escaped text
+    expect(b.textContent).toContain('x><details open ontoggle=alert(1)>y · Copy to my storage');
+  });
+  it('an uploading placeholder shows its alt text only', () =>
+    expect(parse(renderArticle('![Uploading a.png…]()', { mediaHost: host })).textContent).toBe('Uploading a.png…'));
+  it('without mediaHost nothing is swapped', () => expect(renderArticle('![a](https://evil.example/a.png)')).toContain('<img'));
+});

@@ -7,6 +7,8 @@ const S3 = /media-bucket\.s3\.us-east-1\.amazonaws\.com/;
 const MEDIA = /media\.example\.com/;
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 const pixel = { name: 'pixel.png', mimeType: 'image/png', buffer: PNG };
+const GIF = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64'); // 1x1
+const gif = (extra: number) => ({ name: 'image.gif', mimeType: 'image/gif', buffer: Buffer.concat([GIF, Buffer.alloc(extra)]) });
 
 type Fields = { title: string; description: string; body: string; categories: string[]; tags: string[]; seriesId?: string; coverImage?: string };
 type Art = { id: string; slug: string; status: string; version: number; draft: Fields & { savedAt: string }; published?: Fields; publishedAt?: string; originallyPublishedAt?: string; updatedAt: string; hasUnpublishedChanges: boolean };
@@ -43,7 +45,10 @@ async function backend(page: Page, articles: Art[], s3: (r: Route) => Promise<vo
     if (call === 'GET /admin/tags') return ok({ items: db.tags });
     if (call === 'GET /admin/build') return ok({ status: 'NONE' });
     if (call === 'POST /admin/images/upload-url')
-      return ok({ url: 'https://media-bucket.s3.us-east-1.amazonaws.com/', fields: { key: 'articles/a1/img1.webp' }, publicUrl: 'https://media.example.com/articles/a1/img1.webp', key: 'articles/a1/img1.webp' });
+    {
+      const key = `articles/a1/${body.contentType === 'image/gif' ? `g${body.bytes}.gif` : 'img1.webp'}`; // GIFs keep their size
+      return ok({ url: 'https://media-bucket.s3.us-east-1.amazonaws.com/', fields: { key }, publicUrl: `https://media.example.com/${key}`, key });
+    }
     if (m === 'DELETE' && p.startsWith('/admin/categories/')) return ok({ error: 'conflict', inUse: 2 }, 409);
     if (m === 'PUT' && /\/admin\/series\/\w+\/order/.test(p)) return ok({ articleIds: body.articleIds });
     if (!a) return ok({ error: 'not_found' }, 404);
@@ -128,6 +133,29 @@ test('image upload inserts at the cursor and appears in preview', async ({ page 
   expect(db.bodies.find((b) => b.call === 'POST /admin/images/upload-url')?.body).toMatchObject({ articleId: 'a1', contentType: 'image/webp' });
   await page.getByRole('tab', { name: 'Preview' }).click();
   await expect(page.getByRole('tabpanel', { name: 'Preview' }).locator('img')).toHaveAttribute('src', 'https://media.example.com/articles/a1/img1.webp');
+});
+
+test('two uploads with the same file name each land in their own spot, whatever order they finish in', async ({ page }) => {
+  const held: Route[] = [];
+  let both!: () => void;
+  const ready = new Promise<void>((r) => { both = r; });
+  await backend(page, [art('a1')], async (r) => { held.push(r); if (held.length === 2) both(); });
+  await open(page);
+  await body(page).fill('before after');
+  await body(page).evaluate((t: HTMLTextAreaElement) => t.setSelectionRange(7, 7));
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Insert image' }).click();
+  await (await chooser).setFiles([gif(0), gif(10)]); // same name, different sizes
+  const [small, big] = [GIF.length, GIF.length + 10];
+  await ready;
+  // the second image finishes first
+  const sizeOf = (r: Route) => (r.request().postDataBuffer()?.toString('latin1').includes(`g${big}.gif`) ? big : small);
+  held.sort((a, b) => sizeOf(b) - sizeOf(a));
+  for (const r of held) {
+    await r.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*' } });
+    await expect(body(page)).toHaveValue(new RegExp(`g${sizeOf(r)}\\.gif`)); // resolved before the next one is released
+  }
+  await expect(body(page)).toHaveValue(`before ![image](https://media.example.com/articles/a1/g${small}.gif)![image](https://media.example.com/articles/a1/g${big}.gif)after`);
 });
 
 test('failed image upload removes the placeholder and shows an error', async ({ page }) => {
@@ -231,6 +259,42 @@ test('publish → unpublish → update flow calls the right endpoints and badges
   const publishes = db.bodies.filter((b) => b.call.endsWith('/publish')).map((b) => b.body);
   expect(publishes).toEqual([{ notify: true }, { notify: false }]);
   expect(db.articles.get('a1')!.published!.body).toBe('Some **new** text.');
+});
+
+test('the PII override counts for one publish only, and Update asks again', async ({ page }) => {
+  const db = await backend(page, [art('a1', { ...READY, body: 'My CGPA is 3.9.' })]);
+  await open(page);
+  const publishBtn = page.getByRole('button', { name: 'Publish', exact: true });
+  const warning = page.getByRole('alert').filter({ hasText: 'personal data' });
+  const override = page.getByRole('checkbox', { name: /publish anyway/ });
+
+  await publishBtn.click();
+  await expect(warning).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await override.check();
+  await publishBtn.click();
+  await page.getByRole('dialog', { name: 'Publish article' }).getByRole('button', { name: 'Publish now' }).click();
+  await expect(badge(page)).toHaveText('Published');
+  await expect(warning).toHaveCount(0);
+
+  await body(page).fill('My CGPA is 4.0.');
+  const update = page.getByRole('button', { name: 'Update published article' });
+  await update.click();
+  await expect(warning).toBeVisible();
+  await expect(override).not.toBeChecked();
+  expect(db.calls.filter((c) => c.endsWith('/publish'))).toHaveLength(1);
+
+  // a new kind of hit after ticking the box needs a fresh confirmation
+  await override.check();
+  await body(page).fill('My CGPA is 4.0. Date of birth: never.');
+  await update.click();
+  await expect(override).not.toBeChecked();
+  expect(db.calls.filter((c) => c.endsWith('/publish'))).toHaveLength(1);
+
+  await override.check();
+  await update.click();
+  await expect(badge(page)).toHaveText('Published');
+  expect(db.calls.filter((c) => c.endsWith('/publish'))).toHaveLength(2);
 });
 
 test('save draft conflict shows a plain message', async ({ page }) => {

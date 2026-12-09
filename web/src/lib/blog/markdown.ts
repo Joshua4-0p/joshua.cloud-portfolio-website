@@ -10,6 +10,7 @@ import rehypeStringify from 'rehype-stringify';
 import { visit } from 'unist-util-visit';
 import type { Root as MdRoot, Parent, PhrasingContent } from 'mdast';
 import type { Root as HRoot, Element } from 'hast';
+import { isMediaUrl } from './rules';
 
 // ==highlight== -> <mark>. Only touches text nodes, so inline code and code blocks are left alone.
 const remarkMark: Plugin<[], MdRoot> = () => tree => {
@@ -65,6 +66,23 @@ const rehypeScrollBoxes: Plugin<[], HRoot> = () => tree => {
   });
 };
 
+// Editor preview only: images not on the media CDN become a text placeholder (CSP would block them anyway). Works on the
+// sanitized tree, so the alt text stays a text node and can never turn into markup.
+const rehypeOffCdnImages: Plugin<[string], HRoot> = (host) => tree => {
+  visit(tree, 'element', (el: Element, index, parent: HRoot | Element | undefined) => {
+    if (el.tagName !== 'img' || !parent || index === undefined) return;
+    const src = typeof el.properties.src === 'string' ? el.properties.src : '';
+    if (src && isMediaUrl(src, host)) return;
+    const alt = typeof el.properties.alt === 'string' ? el.properties.alt : '';
+    parent.children[index] = {
+      type: 'element', tagName: 'span',
+      properties: { className: ['inline-block', 'border', 'border-dashed', 'border-copper', 'px-3', 'py-2', 'font-mono', 'text-sm', 'text-copper-hi'] },
+      // Task 20 turns "Copy to my storage" into the import action.
+      children: [{ type: 'text', value: src ? `${alt ? `${alt} · ` : ''}Copy to my storage` : alt || 'Image' }],
+    };
+  });
+};
+
 const attrs = defaultSchema.attributes ?? {};
 const articleSchema: Schema = {
   ...defaultSchema,
@@ -83,16 +101,19 @@ const commentSchema: Schema = {
   protocols: { href: ['http', 'https', 'mailto'] },
 };
 
-const article = unified()
+const articlePipeline = (mediaHost?: string) => unified()
   .use(remarkParse).use(remarkGfm).use(remarkMark).use(remarkHtmlAsText)
   .use(remarkRehype, { allowDangerousHtml: false })
   .use(rehypeSanitize, articleSchema)
+  .use(mediaHost ? [[rehypeOffCdnImages, mediaHost]] : [])
   .use(rehypeSlug)
   .use(rehypeAutolink, { behavior: 'wrap' })
   .use(rehypeHighlight, { detect: false })
   .use(rehypeLinkRel('noopener noreferrer', true))
   .use(rehypeScrollBoxes)
   .use(rehypeStringify);
+const article = articlePipeline();
+const previews = new Map<string, ReturnType<typeof articlePipeline>>();
 
 const comment = unified()
   .use(remarkParse).use(remarkGfm).use(remarkHtmlAsText)
@@ -101,5 +122,10 @@ const comment = unified()
   .use(rehypeLinkRel('nofollow ugc noopener', false))
   .use(rehypeStringify);
 
-export const renderArticle = (md: string): string => String(article.processSync(md));
+/** `mediaHost` (editor preview): images not on that host render as a "Copy to my storage" placeholder. */
+export function renderArticle(md: string, { mediaHost }: { mediaHost?: string } = {}): string {
+  if (!mediaHost) return String(article.processSync(md));
+  if (!previews.has(mediaHost)) previews.set(mediaHost, articlePipeline(mediaHost));
+  return String(previews.get(mediaHost)!.processSync(md));
+}
 export const renderComment = (md: string): string => String(comment.processSync(md));

@@ -54,8 +54,11 @@ export default function PublishBar({ id, draft, meta, dirty, uploads, save, setM
     if (uploads) errs.unshift('Wait for the images to finish uploading.');
     const hits = piiHits([f.title, f.description, f.body].join('\n'));
     setErrors(errs);
+    // The override covers one publish of these exact hits: a different set asks again.
+    const same = hits.join() === pii.join();
+    if (!same) setPiiOk(false);
     setPii(hits);
-    return !errs.length && (!hits.length || piiOk);
+    return !errs.length && (!hits.length || (piiOk && same));
   }
 
   async function run(label: string, work: () => Promise<boolean>) {
@@ -72,6 +75,8 @@ export default function PublishBar({ id, draft, meta, dirty, uploads, save, setM
       else toast(`Could not publish (${r.error}).`, true);
       return false;
     }
+    setPii([]);
+    setPiiOk(false); // the next publish or update checks again
     setMeta({ status: 'published', slug: r.data.slug, publishedAt: meta.publishedAt ?? new Date().toISOString(), hasUnpublishedChanges: false });
     return true;
   });
