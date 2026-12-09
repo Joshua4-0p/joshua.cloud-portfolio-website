@@ -38,14 +38,15 @@ export function parseMarkdownFile(text: string): ParsedMarkdown {
   if (end > 0) {
     const raw = lines.slice(1, end).join('\n');
     let drop = true; // too big or unreadable: still front matter, dropped with a warning
-    if (raw.length > MAX_FRONT_MATTER) warnings.push('The front matter is too large and was ignored.');
+    const gone = ` The text between the first two "---" lines ("${raw.trim().slice(0, 60)}…") was removed from the body.`;
+    if (raw.length > MAX_FRONT_MATTER) warnings.push('The front matter is too large and was ignored.' + gone);
     else {
       // No aliases at all (alias bombs throw).
       try {
         data = parse(raw, { maxAliasCount: 0 });
-        // Not a mapping (e.g. text between two `---` rules): it was body all along. Empty (null) is dropped.
-        drop = data === null || (typeof data === 'object' && !Array.isArray(data));
-      } catch { warnings.push('The front matter could not be read and was ignored.'); }
+        // Not a mapping (e.g. text between two `---` rules, or only `# headings`, which YAML reads as comments): it was body all along. Only a truly empty block is dropped.
+        drop = data === null ? !raw.trim() : typeof data === 'object' && !Array.isArray(data);
+      } catch { warnings.push('The front matter could not be read and was ignored.' + gone); }
     }
     if (drop) lines = lines.slice(end + 1);
     else data = undefined;
@@ -112,7 +113,7 @@ export function parseMarkdownFile(text: string): ParsedMarkdown {
 
   const date = str('date');
   const day = date.slice(0, 10);
-  const valid = /^\d{4}-\d{2}-\d{2}(T|$)/.test(date) && !Number.isNaN(Date.parse(day)) && new Date(day).toISOString().startsWith(day);
+  const valid = /^\d{4}-\d{2}-\d{2}([T ]|$)/.test(date) && !Number.isNaN(Date.parse(day)) && new Date(day).toISOString().startsWith(day);
   if (date && !valid) warnings.push(`The date "${date}" was not understood and was ignored.`);
 
   return {

@@ -240,6 +240,11 @@ export default function Editor({ id: openId, onCreate }: { id: string | null; on
   }
 
   /** Points every Markdown image with exactly this URL at `to`; last first, so earlier offsets stay valid. */
+  /** After the focused banner button disappears: back to the body, unless the owner has already moved on. */
+  function refocus() {
+    if (!document.activeElement || document.activeElement === document.body) ta.current?.focus();
+  }
+
   function swapImage(from: string, to: string) {
     for (const m of [...ta.current!.value.matchAll(IMAGE_RE)].reverse())
       if (m[2] === from) spliceBody(m.index + m[1].length, m.index + m[0].length, to);
@@ -264,7 +269,7 @@ export default function Editor({ id: openId, onCreate }: { id: string | null; on
     }));
     setCopying(false);
     setUploads((n) => n - 1);
-    if (!failed.length) ta.current?.focus(); // the button is gone with the banner line
+    if (!failed.length) refocus(); // the button is gone with the banner line
     toast(failed.length
       ? `Could not copy ${failed.length} of ${urls.length} images: ${failed.join(', ')}. Upload them yourself or remove them.`
       : `Copied ${urls.length} image${urls.length === 1 ? '' : 's'} to your storage.`, failed.length > 0);
@@ -369,7 +374,7 @@ export default function Editor({ id: openId, onCreate }: { id: string | null; on
           <input ref={localInput} type="file" accept={IMAGE_TYPES} hidden onChange={(e) => {
             const file = e.target.files?.[0], path = localPath.current;
             e.target.value = '';
-            if (file) void uploadOne(file, (url) => { swapImage(path, url); ta.current?.focus(); }); // its picker is gone
+            if (file) void uploadOne(file, (url) => { swapImage(path, url); refocus(); }); // its picker is gone
           }} />
         </div>
       )}

@@ -107,6 +107,14 @@ describe('parseMarkdownFile', () => {
     expect(r.fields.title).toBe('T');
     expect(parseMarkdownFile('---\ndate: 2024-03-05x\n---\n# T').originallyPublishedAt).toBeUndefined();
     expect(parseMarkdownFile('---\ndate: 2024-03-05\n---\n# T').originallyPublishedAt).toBe('2024-03-05');
+    expect(parseMarkdownFile('---\ndate: 2024-03-05 10:00:00 +0000\n---\n# T').originallyPublishedAt).toBe('2024-03-05');
+    // Only headings between the rules: YAML reads them as comments (null), but they are body.
+    const h = parseMarkdownFile('---\n# Intro heading\n---\nbody');
+    expect(h.fields.title).toBe('Intro heading');
+    expect(h.fields.body).toBe('---\n---\nbody');
+    expect(parseMarkdownFile('---\n---\n# T\nBody').fields.body).toBe('Body'); // a truly empty block is dropped
+    const bad = parseMarkdownFile('---\nNote: this: breaks yaml\n---\n# T');
+    expect(bad.warnings.join(' ')).toContain('was removed from the body');
   });
 
   it('non-text list items and quadratic-prone lines are handled', () => {
