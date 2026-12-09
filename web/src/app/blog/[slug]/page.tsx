@@ -75,9 +75,8 @@ export default async function ArticlePage({ params }: PageProps<'/blog/[slug]'>)
         </ul>
       </header>
       {a.coverImage && <img src={a.coverImage} alt="" className="mt-10 w-full rounded-2xl" />}
-      <div className="relative mt-12">
-        <ArticleBody html={renderArticle(a.body)} />
-        <ArticleGone slug={a.slug} />
+      <div className="mt-12">
+        <ArticleGone slug={a.slug}><ArticleBody html={renderArticle(a.body)} /></ArticleGone>
       </div>
     </article>
   );

@@ -48,9 +48,21 @@ const rehypeLinkRel = (rel: string, blank: boolean): Plugin<[], HRoot> => () => 
   });
 };
 
-// Code blocks scroll sideways on narrow screens; a scrollable region must be reachable by keyboard (WCAG 2.1.1).
-const rehypeFocusablePre: Plugin<[], HRoot> = () => tree => {
-  visit(tree, 'element', (el: Element) => { if (el.tagName === 'pre') el.properties = { ...el.properties, tabIndex: 0 }; });
+// Code blocks and tables scroll sideways on narrow screens instead of widening the page (WCAG 1.4.10). A scroll box
+// must be reachable by keyboard (2.1.1), and Lenis must leave its wheel/touch scrolling alone.
+const scrollBox = { tabIndex: 0, dataLenisPrevent: true };
+const rehypeScrollBoxes: Plugin<[], HRoot> = () => tree => {
+  visit(tree, 'element', (el: Element, index, parent: HRoot | Element | undefined) => {
+    if (el.tagName === 'pre') el.properties = { ...el.properties, ...scrollBox };
+    if (el.tagName === 'table' && parent && index !== undefined) {
+      parent.children[index] = {
+        type: 'element', tagName: 'div',
+        properties: { className: ['table-scroll'], role: 'region', ariaLabel: 'Table', ...scrollBox },
+        children: [el],
+      };
+      return 'skip';
+    }
+  });
 };
 
 const attrs = defaultSchema.attributes ?? {};
@@ -79,7 +91,7 @@ const article = unified()
   .use(rehypeAutolink, { behavior: 'wrap' })
   .use(rehypeHighlight, { detect: false })
   .use(rehypeLinkRel('noopener noreferrer', true))
-  .use(rehypeFocusablePre)
+  .use(rehypeScrollBoxes)
   .use(rehypeStringify);
 
 const comment = unified()

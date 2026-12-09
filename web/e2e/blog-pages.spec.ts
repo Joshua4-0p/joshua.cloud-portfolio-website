@@ -67,6 +67,28 @@ test('unpublished overlay appears when stats returns 404', async ({ page }) => {
   await page.route(STATS, (r) => r.fulfill({ status: 404, headers: cors, contentType: 'application/json', body: '{"error":"not_found"}' }));
   await page.goto(ARTICLE);
   await expect(page.getByText('This article is no longer available')).toBeVisible();
+  // The withdrawn body leaves the tab order and the accessibility tree.
+  const body = page.locator('.article');
+  await expect(body.locator('xpath=ancestor-or-self::*[@inert]')).toHaveCount(1);
+  await expect(page.getByRole('link', { name: 'Back to the blog' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  expect(await page.evaluate(() => !!document.activeElement?.closest('.article'))).toBe(false);
+});
+
+test("a 404 that is not the API's not_found (unmatched route) shows no overlay", async ({ page }) => {
+  let calls = 0;
+  await page.route(STATS, (r) => { calls++; return r.fulfill({ status: 404, headers: cors, contentType: 'application/json', body: '{"message":"Not Found"}' }); });
+  await page.goto(ARTICLE);
+  await expect.poll(() => calls).toBe(1);
+  await page.waitForTimeout(500);
+  await expect(page.getByText('This article is no longer available')).toHaveCount(0);
+});
+
+test('an article with a wide table and code does not scroll the page sideways at 390 px', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(ARTICLE);
+  await expect(page.locator('.article .table-scroll table')).toHaveCount(2);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
 test('no overlay when stats succeeds or the API is unreachable', async ({ page }) => {

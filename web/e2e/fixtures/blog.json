@@ -5,7 +5,7 @@
       "slug": "hello-cloud",
       "title": "Hello, Cloud",
       "description": "A fixture article: headings, a list, a table and highlighted TypeScript.",
-      "body": "Intro paragraph with **bold**, *italic* and a [link](https://aws.amazon.com/).\n\n## Why serverless\n\n- Pay per request\n- No servers to patch\n\n## Some code\n\n```ts\nconst greet = (name: string): string => `Hello, ${name}`;\nexport default greet;\n```\n\n| Service | Role |\n| --- | --- |\n| Lambda | compute |\n\n> A quote, ruled in copper.",
+      "body": "Intro paragraph with **bold**, *italic* and a [link](https://aws.amazon.com/).\n\n## Why serverless\n\n- Pay per request\n- No servers to patch\n\n## Some code\n\n```ts\nconst greet = (name: string): string => `Hello, ${name}`;\nexport default greet;\n```\n\n| Service | Role |\n| --- | --- |\n| Lambda | compute |\n\n> A quote, ruled in copper.\n\n| Service | Resource name | Region | Notes |\n| --- | --- | --- | --- |\n| Lambda | `portfolio-blog-public-function-arm64-nodejs22` | us-east-1 | `arn:aws:lambda:us-east-1:000000000000:function:portfolio-blog-public-function-arm64-nodejs22` |",
       "categories": [
         "cloud-computing"
       ],

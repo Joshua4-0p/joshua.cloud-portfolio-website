@@ -9,6 +9,12 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, '.blog', 'blog.json');
 mkdirSync(path.dirname(out), { recursive: true });
 
+// Fixtures must never ship: on Amplify (AWS_BRANCH set) a fixture flag is a misconfiguration, not a choice.
+if (process.env.AWS_BRANCH && (process.env.BLOG_FIXTURE || process.env.BLOG_FIXTURE_FILE)) {
+  console.error('fetch-blog FAILED: BLOG_FIXTURE/BLOG_FIXTURE_FILE is set on Amplify (AWS_BRANCH set); fixtures never ship');
+  process.exit(1);
+}
+
 if (process.env.BLOG_FIXTURE === '1' || !process.env.AWS_BRANCH) {
   const fixture = path.resolve(root, process.env.BLOG_FIXTURE_FILE ?? 'e2e/fixtures/blog.json');
   copyFileSync(fixture, out);

@@ -62,8 +62,12 @@ describe('renderComment', () => {
   it('keeps basic formatting', () => expect(renderComment('**a** `b`')).toContain('<strong>a</strong> <code>b</code>'));
 });
 
-describe('code blocks', () => {
-  it('pre is keyboard-focusable so a sideways-scrolling block is reachable', () => {
-    expect(renderArticle('```ts\nconst a = 1;\n```')).toMatch(/<pre tabindex="0">/);
+describe('scroll boxes', () => {
+  it('pre is keyboard-focusable and Lenis-safe so a sideways-scrolling block is reachable', () => {
+    expect(renderArticle('```ts\nconst a = 1;\n```')).toMatch(/<pre tabindex="0" data-lenis-prevent>/);
+  });
+  it('a table is wrapped in a focusable, named, Lenis-safe scroll region', () => {
+    expect(renderArticle('| a | b |\n| - | - |\n| 1 | 2 |')).toMatch(
+      /^<div class="table-scroll" role="region" aria-label="Table" tabindex="0" data-lenis-prevent><table>[\s\S]*<\/table><\/div>$/);
   });
 });

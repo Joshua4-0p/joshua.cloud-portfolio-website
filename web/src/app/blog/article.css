@@ -12,6 +12,7 @@
 .article mark { background: var(--copper); color: var(--ink); padding: 0 .2em; }
 .article ul, .article ol { padding-left: 1.5em; }
 .article li::marker { color: var(--copper); }
+.article .table-scroll { overflow-x: auto; }
 .article table { width: 100%; border-collapse: collapse; font-size: .95em; }
 .article th, .article td { border: 1px solid var(--rule); padding: .5em .75em; text-align: left; }
 .article th { color: var(--copper-hi); }
