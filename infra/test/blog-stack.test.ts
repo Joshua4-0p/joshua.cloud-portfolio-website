@@ -4,6 +4,7 @@ import { Template, Match } from 'aws-cdk-lib/assertions';
 import { HttpMethod } from 'aws-cdk-lib/aws-apigatewayv2';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import { BlogStack } from '../lib/blog-stack';
+import { ADMIN_ROUTES } from '../lambda/blog/admin-routes';
 
 const env = { region: 'us-east-1', account: '123456789012' };
 const t = Template.fromStack(new BlogStack(
@@ -125,6 +126,51 @@ describe('BlogStack', () => {
       expect(new Set(c.Properties.CallbackURLs).size).toBe(c.Properties.CallbackURLs.length);
       expect(new Set(c.Properties.LogoutURLs).size).toBe(c.Properties.LogoutURLs.length);
     }
+  });
+
+  it('blog-admin amplify permissions are scoped to the app branch', () => {
+    const stmts = Object.values(t.findResources('AWS::IAM::Policy'))
+      .flatMap((p: any) => p.Properties.PolicyDocument.Statement)
+      .filter((s: any) => [s.Action].flat().some((a: string) => a.startsWith('amplify:')));
+    expect(stmts).toHaveLength(1);
+    expect([stmts[0].Action].flat().sort()).toEqual(['amplify:ListJobs', 'amplify:StartJob']);
+    const branch = 'arn:aws:amplify:us-east-1:123456789012:apps/d2edrxdeaouf1j/branches/main';
+    expect([stmts[0].Resource].flat()).toContain(`${branch}/jobs/*`);
+    for (const r of [stmts[0].Resource].flat()) expect(r.startsWith(branch)).toBe(true);
+  });
+
+  it('blog-admin function: node22 arm64 256 MB, env TABLE_NAME, APP_ID, BRANCH=main, MEDIA_HOST', () => {
+    t.hasResourceProperties('AWS::Lambda::Function', {
+      Runtime: 'nodejs22.x', Architectures: ['arm64'], MemorySize: 256,
+      Environment: { Variables: {
+        TABLE_NAME: Match.anyValue(), APP_ID: 'd2edrxdeaouf1j', BRANCH: 'main',
+        MEDIA_HOST: { 'Fn::GetAtt': [Match.stringLikeRegexp('MediaCdn'), 'DomainName'] },
+      } },
+    });
+  });
+
+  it('every /admin route is on blog-admin-api with the admin authorizer, and the portfolio API has no /admin route', () => {
+    const idOf = (name: string) => Object.entries(apis()).find(([, a]) => a.Properties.Name === name)![0];
+    const admin = idOf('blog-admin-api'), site = idOf('blog-api');
+    const auth = Object.entries(t.findResources('AWS::ApiGatewayV2::Authorizer'))
+      .find(([, a]: any) => a.Properties.ApiId.Ref === admin)![0];
+    const routes = Object.values(t.findResources('AWS::ApiGatewayV2::Route')).map((r: any) => r.Properties);
+    for (const key of ADMIN_ROUTES) {
+      const r = routes.find((x) => x.RouteKey === key && x.ApiId.Ref === admin);
+      expect(r, key).toBeDefined();
+      expect(r.AuthorizationType).toBe('JWT');
+      expect(r.AuthorizerId.Ref).toBe(auth);
+    }
+    expect(routes.filter((x) => x.ApiId.Ref === admin).every((x) => x.AuthorizationType === 'JWT')).toBe(true);
+    expect(routes.filter((x) => x.ApiId.Ref === site).some((x) => x.RouteKey.includes('/admin'))).toBe(false);
+  });
+
+  it('autosave route throttles 5 rps on the admin stage', () => {
+    const [id, stage] = Object.entries(t.findResources('AWS::ApiGatewayV2::Stage'))
+      .find(([, s]: any) => s.Properties.RouteSettings)! as [string, any];
+    expect(stage.Properties.RouteSettings['PUT /admin/articles/{id}']).toMatchObject({ ThrottlingRateLimit: 5 });
+    expect(stage.DependsOn?.length).toBeGreaterThan(0);
+    expect(id).toBeTruthy();
   });
 
   it('adminUrl is required', () => {

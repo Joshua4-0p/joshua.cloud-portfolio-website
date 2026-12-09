@@ -7,8 +7,12 @@ import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as apigw from 'aws-cdk-lib/aws-apigatewayv2';
+import * as iam from 'aws-cdk-lib/aws-iam';
+import * as logs from 'aws-cdk-lib/aws-logs';
+import { NodejsFunction } from 'aws-cdk-lib/aws-lambda-nodejs';
 import { HttpJwtAuthorizer } from 'aws-cdk-lib/aws-apigatewayv2-authorizers';
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
+import { ADMIN_ROUTES } from '../lambda/blog/admin-routes';
 
 // Palette (Cognito colour format: RRGGBBAA, no '#')
 const INK = '0b0b0cff', COPPER = 'c8743cff', COPPER_HI = 'e8a06aff', BONE = 'f2ede4ff';
@@ -33,6 +37,7 @@ export class BlogStack extends cdk.Stack {
     const adminUrl = ctx('adminUrl');
     if (!adminUrl) throw new Error('pass -c adminUrl=<admin site URL> (http://localhost:3001 until the admin app exists)');
     const userPoolId = ctx('userPoolId') ?? 'us-east-1_PDZIZtYgE';
+    const amplifyAppId = ctx('amplifyAppId') ?? 'd2edrxdeaouf1j';
     const cognitoDomain = ctx('cognitoDomain') ?? 'us-east-1pdziztyge.auth.us-east-1.amazoncognito.com';
     const uniq = (a: string[]) => [...new Set(a)]; // CloudFormation rejects duplicate items (adminUrl may equal the localhost origin)
     const siteOrigins = uniq([siteUrl, 'http://localhost:3000']);
@@ -139,6 +144,26 @@ export class BlogStack extends cdk.Stack {
     this.api = mkApi('BlogApi', 'blog-api', siteOrigins);
     this.adminApi = mkApi('BlogAdminApi', 'blog-admin-api', adminOrigins);
 
+    // blog-admin: articles, drafts, publishing, series, taxonomy
+    const adminFn = this.fn('BlogAdmin', 'lambda/blog/admin.ts', {
+      TABLE_NAME: this.table.tableName, APP_ID: amplifyAppId, BRANCH: 'main',
+      MEDIA_HOST: this.mediaCdn.distributionDomainName,
+    });
+    this.table.grantReadWriteData(adminFn);
+    const branchArn = `arn:aws:amplify:us-east-1:${this.account}:apps/${amplifyAppId}/branches/main`;
+    adminFn.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['amplify:StartJob', 'amplify:ListJobs'],
+      resources: [branchArn, `${branchArn}/jobs/*`],
+    }));
+    const adminRoutes = this.addAdminRoutes(adminFn, ADMIN_ROUTES.map((k) => {
+      const [method, path] = k.split(' ');
+      return { method: method as apigw.HttpMethod, path };
+    }));
+    // Autosave route: 5 rps (spec §7). The stage must be created after the route it names.
+    const adminStage = this.adminApi.defaultStage!.node.defaultChild as apigw.CfnStage;
+    adminStage.routeSettings = { 'PUT /admin/articles/{id}': { ThrottlingRateLimit: 5, ThrottlingBurstLimit: 10 } }; // raw JSON: CloudFormation casing
+    for (const r of adminRoutes) adminStage.node.addDependency(r);
+
     new cdk.CfnOutput(this, 'BlogApiUrl', { value: this.api.apiEndpoint });
     new cdk.CfnOutput(this, 'AdminApiUrl', { value: this.adminApi.apiEndpoint });
     new cdk.CfnOutput(this, 'MediaCdnDomain', { value: this.mediaCdn.distributionDomainName });
@@ -161,10 +186,26 @@ export class BlogStack extends cdk.Stack {
   }
 
   /** Admin API routes; always require an admin-client JWT (the Lambda still checks the admin group). */
-  addAdminRoutes(fn: lambda.IFunction, routes: { method: apigw.HttpMethod; path: string }[]): void {
+  addAdminRoutes(fn: lambda.IFunction, routes: { method: apigw.HttpMethod; path: string }[]): apigw.HttpRoute[] {
     const integration = new HttpLambdaIntegration(`Int${this.node.children.length}`, fn);
-    for (const r of routes) {
-      this.adminApi.addRoutes({ path: r.path, methods: [r.method], integration, authorizer: this.adminAuthorizer });
-    }
+    return routes.flatMap((r) =>
+      this.adminApi.addRoutes({ path: r.path, methods: [r.method], integration, authorizer: this.adminAuthorizer }));
+  }
+
+  /** Blog Lambda: Node 22, arm64, 256 MB, 14-day logs, esbuild. */
+  private fn(id: string, entry: string, environment: Record<string, string>): NodejsFunction {
+    return new NodejsFunction(this, `${id}Fn`, {
+      entry,
+      runtime: lambda.Runtime.NODEJS_22_X,
+      architecture: lambda.Architecture.ARM_64,
+      memorySize: 256,
+      timeout: cdk.Duration.seconds(10),
+      logGroup: new logs.LogGroup(this, `${id}Logs`, {
+        retention: logs.RetentionDays.TWO_WEEKS,
+        removalPolicy: cdk.RemovalPolicy.DESTROY,
+      }),
+      environment,
+      bundling: { forceDockerBundling: false },
+    });
   }
 }

@@ -18,3 +18,6 @@ export const subKey = (id: string) => ({ pk: `SUB#${id}`, sk: 'META' });
 
 export const hashVisitor = (id: string, salt: string): string =>
   createHash('sha256').update(`${salt}:${id}`).digest('hex');
+export const statsKey = (id: string) => ({ pk: `ART#${id}`, sk: 'STATS' });
+export const catKey = (slug: string) => ({ pk: 'TAXO', sk: `CAT#${slug}` });
+export const tagKey = (slug: string) => ({ pk: 'TAXO', sk: `TAG#${slug}` });
