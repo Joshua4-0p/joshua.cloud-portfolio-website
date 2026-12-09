@@ -1,19 +1,26 @@
 import { defineConfig, devices } from '@playwright/test';
 
 const external = process.env.BASE_URL;
+// Submission captures hit the live API: run only with CAPTURE=1 (see e2e/capture.spec.ts).
+const capture = /capture\.spec\.ts/;
+// The admin is a separate site (out-admin/, `npm run build:e2e:admin`): its specs run only in the `admin` project.
+const admin = /blog-(admin|editor|autosave|upload|subscribers)\.spec\.ts/;
+const portfolioIgnore = process.env.CAPTURE ? [admin] : [admin, capture];
 
 export default defineConfig({
   testDir: 'e2e',
-  // Submission captures hit the live API: run only with CAPTURE=1 (see e2e/capture.spec.ts).
-  testIgnore: process.env.CAPTURE ? undefined : /capture\.spec\.ts/,
   timeout: 30_000,
   retries: external ? 1 : 0,
   reporter: [['list']],
   use: { baseURL: external ?? 'http://localhost:4321', trace: 'retain-on-failure' },
   projects: [
-    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    { name: 'chromium', testIgnore: portfolioIgnore, use: { ...devices['Desktop Chrome'] } },
     // The whole suite again with prefers-reduced-motion: `npm run e2e:reduced` (after a build:e2e).
-    { name: 'reduced-motion', use: { ...devices['Desktop Chrome'], reducedMotion: 'reduce' } },
+    { name: 'reduced-motion', testIgnore: portfolioIgnore, use: { ...devices['Desktop Chrome'], reducedMotion: 'reduce' } },
+    { name: 'admin', testMatch: admin, use: { ...devices['Desktop Chrome'], baseURL: 'http://localhost:4322' } },
   ],
-  webServer: external ? undefined : { command: 'npm run preview', url: 'http://localhost:4321', reuseExistingServer: true, timeout: 60_000 },
+  webServer: external ? undefined : [
+    { command: 'npm run preview', url: 'http://localhost:4321', reuseExistingServer: true, timeout: 60_000 },
+    { command: 'npm run preview:admin', url: 'http://localhost:4322', reuseExistingServer: true, timeout: 60_000 },
+  ],
 });

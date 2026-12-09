@@ -50,7 +50,7 @@ function scan(file) {
     for (const s of exact) if (line.includes(s)) hits.push(`${path.relative(root, file)}:${i + 1}  [local exact string]`);
   });
 }
-for (const d of ['src', 'out']) if (existsSync(path.join(root, d))) walk(path.join(root, d));
+for (const d of ['src', 'out', 'out-admin']) if (existsSync(path.join(root, d))) walk(path.join(root, d));
 
 if (hits.length) {
   console.error(`PII check FAILED (${hits.length} hit(s)):\n` + hits.join('\n'));

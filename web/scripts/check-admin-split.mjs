@@ -1,0 +1,42 @@
+// The admin is a separate site (spec §16). Runs in `npm run pii`. On Amplify `out/` is the portfolio build on one
+// app and the admin build on the other, so SITE_TARGET says which it is; locally `out-admin/` is checked too.
+// Optional env ADMIN_CLIENT_ID / ADMIN_API_HOST: also fail if the portfolio contains them (never hardcode them here).
+import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const fails = [];
+const files = (dir) => readdirSync(dir).flatMap((n) => {
+  const p = path.join(dir, n);
+  return statSync(p).isDirectory() ? files(p) : [p];
+});
+const TEXT = /\.(html?|js|mjs|css|json|txt|xml|map|svg|webmanifest)$/i;
+
+// portfolio build contains no admin code
+function checkPortfolio(dir) {
+  const name = path.relative(root, dir);
+  if (existsSync(path.join(dir, 'edit'))) fails.push(`${name}/edit/ exists in the portfolio build`);
+  const needles = ['AdminShell', 'Upload Markdown', '/admin/articles', process.env.ADMIN_API_HOST, process.env.ADMIN_CLIENT_ID].filter(Boolean);
+  for (const f of files(dir).filter((f) => TEXT.test(f))) {
+    const s = readFileSync(f, 'utf8');
+    for (const n of needles) if (s.includes(n)) fails.push(`${path.relative(root, f)} contains an admin marker`);
+  }
+}
+// admin build contains no portfolio pages
+function checkAdmin(dir) {
+  const name = path.relative(root, dir);
+  for (const p of ['blog', 'how-it-works', 'account', 'sitemap.xml'])
+    if (existsSync(path.join(dir, p))) fails.push(`${name}/${p} exists in the admin build`);
+}
+
+const out = path.join(root, 'out'), outAdmin = path.join(root, 'out-admin');
+const admin = process.env.SITE_TARGET === 'admin';
+if (existsSync(out)) (admin ? checkAdmin : checkPortfolio)(out);
+if (existsSync(outAdmin)) checkAdmin(outAdmin);
+
+if (fails.length) {
+  console.error(`Admin split check FAILED:\n${fails.join('\n')}`);
+  process.exit(1);
+}
+console.log(`Admin split check passed (out/ = ${admin ? 'admin' : 'portfolio'}${existsSync(outAdmin) ? ', out-admin/ = admin' : ''}).`);

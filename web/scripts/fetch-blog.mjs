@@ -5,6 +5,12 @@ import { mkdirSync, copyFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
+// The admin site (SITE_TARGET=admin) has no public blog pages.
+if (process.env.SITE_TARGET === 'admin') {
+  console.log('fetch-blog: skipped (admin site)');
+  process.exit(0);
+}
+
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, '.blog', 'blog.json');
 mkdirSync(path.dirname(out), { recursive: true });

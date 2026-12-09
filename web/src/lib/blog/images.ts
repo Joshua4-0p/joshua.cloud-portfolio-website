@@ -1,11 +1,12 @@
 // Browser-only image prep and upload (canvas / createImageBitmap).
 import { LIMITS } from './rules';
+import { adminPost } from './api';
 
 export const MAX_WIDTH = 1600;
 const ALLOWED = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 
 export interface Prepared { blob: Blob; contentType: string; width: number; height: number }
-/** Calls an admin endpoint. Task 17 passes `blogApi`-backed one; kept injectable until then. */
+/** Calls an admin endpoint; defaults to the `blogApi`-backed `adminPost`, injectable for tests. */
 export type AdminRequest = (path: string, body: unknown) => Promise<unknown>;
 interface SignedPost { url: string; fields: Record<string, string>; publicUrl: string; key: string }
 type Post = (url: string, form: FormData) => Promise<Response>;
@@ -41,7 +42,7 @@ export async function prepareImage(file: File): Promise<Prepared> {
 const post: Post = (url, form) => fetch(url, { method: 'POST', body: form });
 
 export async function uploadImage(
-  articleId: string, file: File, request: AdminRequest, send: Post = post,
+  articleId: string, file: File, request: AdminRequest = adminPost, send: Post = post,
 ): Promise<{ publicUrl: string; alt: string }> {
   const { blob, contentType } = await prepareImage(file);
   const { url, fields, publicUrl } = await request('/admin/images/upload-url', { articleId, contentType, bytes: blob.size }) as SignedPost;
