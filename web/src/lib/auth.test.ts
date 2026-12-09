@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { currentUser, getAccessToken, ISSUER } from './auth';
 
 const b64 = (o: object) => btoa(JSON.stringify(o)).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
@@ -10,6 +10,7 @@ describe('auth', () => {
     process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID = 'test-client';
     localStorage.clear();
   });
+  afterEach(() => vi.unstubAllGlobals());
 
   it('currentUser parses cognito:groups from the access token', async () => {
     const exp = Math.floor(Date.now() / 1000) + 3600;
@@ -41,7 +42,6 @@ describe('auth', () => {
       vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
       expect(await getAccessToken()).toBeNull();
       expect(localStorage.getItem(KEY)).not.toBeNull();
-      vi.unstubAllGlobals();
     });
 
     it('signs out when the token endpoint refuses the refresh token', async () => {
@@ -49,7 +49,6 @@ describe('auth', () => {
       vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"error":"invalid_grant"}', { status: 400, headers: { 'content-type': 'application/json' } })));
       expect(await getAccessToken()).toBeNull();
       expect(localStorage.getItem(KEY)).toBeNull();
-      vi.unstubAllGlobals();
     });
   });
 });

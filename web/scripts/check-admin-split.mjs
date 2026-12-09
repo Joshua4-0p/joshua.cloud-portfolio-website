@@ -17,11 +17,13 @@ const TEXT = /\.(html?|js|mjs|css|json|txt|xml|map|svg|webmanifest)$/i;
 function checkPortfolio(dir) {
   const name = path.relative(root, dir);
   if (existsSync(path.join(dir, 'edit'))) fails.push(`${name}/edit/ exists in the portfolio build`);
-  // '/admin/' covers every admin API route; the UI strings survive minification (component names do not).
-  const needles = ['/admin/', 'Not authorised', 'Upload Markdown', process.env.ADMIN_API_HOST, process.env.ADMIN_CLIENT_ID].filter(Boolean);
+  // The UI strings survive minification (component names do not). '/admin/' covers every admin API route, but only in
+  // JS: an article (out/blog HTML) may legitimately mention '/admin/' in a code sample.
+  const needles = ['Not authorised', 'Upload Markdown', process.env.ADMIN_API_HOST, process.env.ADMIN_CLIENT_ID].filter(Boolean);
   for (const f of files(dir).filter((f) => TEXT.test(f))) {
     const s = readFileSync(f, 'utf8');
-    for (const n of needles) if (s.includes(n)) fails.push(`${path.relative(root, f)} contains an admin marker`);
+    for (const n of /\.(m?js|map)$/i.test(f) ? [...needles, '/admin/'] : needles)
+      if (s.includes(n)) fails.push(`${path.relative(root, f)} contains an admin marker`);
   }
 }
 // admin build contains no portfolio pages
