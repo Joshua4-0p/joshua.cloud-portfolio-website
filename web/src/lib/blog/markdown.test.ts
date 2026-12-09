@@ -1,0 +1,48 @@
+import { describe, it, expect } from 'vitest';
+import { renderArticle, renderComment } from './markdown';
+
+describe('renderArticle', () => {
+  it('bold', () => expect(renderArticle('**Amazon Web Services**')).toContain('<strong>Amazon Web Services</strong>'));
+  it('table', () => expect(renderArticle('|a|b|\n|-|-|\n|1|2|')).toContain('<table>'));
+  it('del', () => expect(renderArticle('~~x~~')).toContain('<del>x</del>'));
+  it('mark', () => expect(renderArticle('==x==')).toContain('<mark>x</mark>'));
+  it('mark leaves inline code alone', () => {
+    const h = renderArticle('`a==b==c`');
+    expect(h).toContain('<code>a==b==c</code>');
+    expect(h).not.toContain('<mark>');
+  });
+  it('highlights code', () => {
+    const h = renderArticle('```ts\nconst a = 1;\n```');
+    expect(h).toContain('class="hljs language-ts"');
+    expect(h).toContain('hljs-keyword');
+  });
+  it('heading ids', () => expect(renderArticle('## Hi')).toContain('id="hi"'));
+  it('external links', () => {
+    const h = renderArticle('[x](https://example.com)');
+    expect(h).toContain('rel="noopener noreferrer"');
+    expect(h).toContain('target="_blank"');
+  });
+  it('XSS corpus renders inert', () => {
+    const h = renderArticle(
+      [
+        '<script>alert(1)</script>',
+        '<img src=x onerror=alert(1)>',
+        '[x](javascript:alert(1))',
+        '![x](javascript:alert(1))',
+        '<iframe src=//evil>',
+        '[x](data:text/html,<script>alert(1)</script>)',
+      ].join('\n\n'),
+    );
+    for (const bad of ['<script', 'onerror', 'javascript:', '<iframe', 'data:text/html']) expect(h).not.toContain(bad);
+  });
+  it('only https images', () => expect(renderArticle('![x](http://a/b.png)')).not.toContain('src='));
+});
+
+describe('renderComment', () => {
+  it('drops images, headings and raw HTML', () => {
+    const h = renderComment('# Title\n\n![x](https://a/b.png)\n\n<b onclick=x>hi</b> <script>alert(1)</script>');
+    expect(h).not.toMatch(/<h1|<img|<b |<script|onclick/);
+  });
+  it('link rel', () => expect(renderComment('[x](https://example.com)')).toContain('rel="nofollow ugc noopener"'));
+  it('keeps basic formatting', () => expect(renderComment('**a** `b`')).toContain('<strong>a</strong> <code>b</code>'));
+});

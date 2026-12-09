@@ -1,0 +1,66 @@
+export interface ArticleFields {
+  title: string;
+  description: string;
+  body: string;
+  coverImage?: string;
+  categories: string[];
+  tags: string[];
+  seriesId?: string;
+  seriesPosition?: number;
+}
+export interface Stats { views: number; readers: number; likes: number; comments: number }
+export interface AdminArticle {
+  id: string;
+  slug: string;
+  status: 'draft' | 'published' | 'unlisted';
+  version: number;
+  draft: ArticleFields & { savedAt: string };
+  published?: ArticleFields & { readingMinutes: number };
+  publishedAt?: string;
+  originallyPublishedAt?: string;
+  updatedAt: string;
+  stats?: Stats;
+  hasUnpublishedChanges: boolean;
+}
+export interface PublicArticle {
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  body: string;
+  coverImage?: string;
+  categories: string[];
+  tags: string[];
+  series?: { id: string; slug: string; name: string; position: number };
+  /** originallyPublishedAt ?? publishedAt */
+  date: string;
+  updatedAt?: string;
+  readingMinutes: number;
+}
+export interface Series { id: string; slug: string; name: string; description?: string }
+export interface Category { slug: string; name: string; order: number }
+export interface Tag { slug: string; name: string; count: number }
+export interface BlogExport { articles: PublicArticle[]; series: Series[]; categories: Category[]; tags: Tag[] }
+export interface Profile {
+  sub: string;
+  name: string;
+  picture?: string;
+  headline?: string;
+  profession?: string;
+  role?: string;
+  country?: string;
+  city?: string;
+  /** only if public */
+  email?: string;
+}
+export interface CommentDTO {
+  id: string;
+  parentId?: string;
+  rootId: string;
+  depth: 1 | 2 | 3;
+  body: string;
+  author: Profile | null;
+  createdAt: string;
+  updatedAt?: string;
+  deleted?: boolean;
+}
