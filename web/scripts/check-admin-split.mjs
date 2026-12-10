@@ -4,9 +4,11 @@
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { articleStripper } from './article-text.mjs';
 
 const root = process.env.SPLIT_ROOT ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'); // SPLIT_ROOT: self-test only
 const fails = [];
+const strip = articleStripper(root);
 const files = (dir) => readdirSync(dir).flatMap((n) => {
   const p = path.join(dir, n);
   return statSync(p).isDirectory() ? files(p) : [p];
@@ -23,7 +25,7 @@ function checkPortfolio(dir) {
   const needles = ['Not authorised', 'Upload Markdown', process.env.ADMIN_API_HOST, process.env.ADMIN_CLIENT_ID].filter(Boolean);
   const skip = ['blog', 'pagefind'].map((d) => path.join(dir, d) + path.sep);
   for (const f of files(dir).filter((f) => TEXT.test(f) && !skip.some((s) => f.startsWith(s)))) {
-    const s = readFileSync(f, 'utf8');
+    const s = strip(f, readFileSync(f, 'utf8'));
     for (const n of /\.(m?js|map)$/i.test(f) ? [...needles, '/admin/'] : needles)
       if (s.includes(n)) fails.push(`${path.relative(root, f)} contains an admin marker`);
   }

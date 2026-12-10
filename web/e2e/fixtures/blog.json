@@ -14,7 +14,8 @@
         "serverless"
       ],
       "date": "2026-12-05T09:00:00.000Z",
-      "readingMinutes": 1
+      "readingMinutes": 1,
+      "updatedAt": "2026-12-08T10:00:00.000Z"
     },
     {
       "id": "fx-cdk-2",
@@ -37,6 +38,70 @@
       },
       "date": "2026-11-20T09:00:00.000Z",
       "readingMinutes": 1
+    },
+    {
+      "id": "fx-event-driven-notes",
+      "slug": "event-driven-notes",
+      "title": "Event-driven notes",
+      "description": "Queues, topics and retries in practice.",
+      "body": "## Queues\n\nA queue absorbs bursts and retries failed messages.\n\n## Topics\n\nA topic fans one message out to many subscribers.",
+      "categories": [
+        "serverless"
+      ],
+      "tags": [
+        "serverless",
+        "sqs"
+      ],
+      "date": "2026-10-20T09:00:00.000Z",
+      "readingMinutes": 2
+    },
+    {
+      "id": "fx-step-functions-in-practice",
+      "slug": "step-functions-in-practice",
+      "title": "Step Functions in practice",
+      "description": "State machines for long workflows.",
+      "body": "## States\n\nEach state does one thing and passes its output on.\n\n## Errors\n\nRetry and catch rules live next to the state they guard.",
+      "categories": [
+        "serverless"
+      ],
+      "tags": [
+        "aws",
+        "step-functions"
+      ],
+      "date": "2026-10-10T09:00:00.000Z",
+      "readingMinutes": 2
+    },
+    {
+      "id": "fx-api-gateway-basics",
+      "slug": "api-gateway-basics",
+      "title": "API Gateway basics",
+      "description": "Routes, stages and throttling for HTTP APIs.",
+      "body": "## Routes\n\nAn HTTP API maps each route to an integration.\n\n## Throttling\n\nSet rate and burst limits per stage.",
+      "categories": [
+        "serverless"
+      ],
+      "tags": [
+        "aws",
+        "serverless"
+      ],
+      "date": "2026-09-15T09:00:00.000Z",
+      "readingMinutes": 2
+    },
+    {
+      "id": "fx-dynamodb-single-table",
+      "slug": "dynamodb-single-table",
+      "title": "DynamoDB single-table design",
+      "description": "One table, many access patterns.",
+      "body": "## Keys\n\nStart from the access patterns, then shape the keys.\n\n## Indexes\n\nA global secondary index serves a second pattern.",
+      "categories": [
+        "serverless"
+      ],
+      "tags": [
+        "aws",
+        "dynamodb"
+      ],
+      "date": "2026-08-01T09:00:00.000Z",
+      "readingMinutes": 2
     },
     {
       "id": "fx-cdk-1",
@@ -79,13 +144,23 @@
       "slug": "devops",
       "name": "DevOps",
       "order": 2
+    },
+    {
+      "slug": "serverless",
+      "name": "Serverless",
+      "order": 3
     }
   ],
   "tags": [
     {
       "slug": "aws",
       "name": "aws",
-      "count": 1
+      "count": 4
+    },
+    {
+      "slug": "serverless",
+      "name": "serverless",
+      "count": 3
     },
     {
       "slug": "cdk",
@@ -93,13 +168,23 @@
       "count": 2
     },
     {
+      "slug": "dynamodb",
+      "name": "dynamodb",
+      "count": 1
+    },
+    {
       "slug": "iac",
       "name": "iac",
       "count": 1
     },
     {
-      "slug": "serverless",
-      "name": "serverless",
+      "slug": "sqs",
+      "name": "sqs",
+      "count": 1
+    },
+    {
+      "slug": "step-functions",
+      "name": "step-functions",
       "count": 1
     }
   ]

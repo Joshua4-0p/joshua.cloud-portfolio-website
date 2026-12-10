@@ -111,6 +111,19 @@ describe('GET /blog/export', () => {
     expect(r.body.articles.map((a: Item) => a.slug)).toEqual(['solo', 'part-two']);
   });
 
+  it('export has updatedAt only after an update to a published article, never from autosave', async () => {
+    const autosaved = article('autosaved', { lastPublishedAt: '2026-12-01T10:00:00.000Z', updatedAt: '2026-12-09T10:00:00.000Z' });
+    const updated = article('updated', { lastPublishedAt: '2026-12-08T10:00:00.000Z' });
+    const legacy = article('legacy'); // published before lastPublishedAt existed
+    [autosaved, updated, legacy].forEach(put);
+    gsiPublished = [autosaved, updated, legacy];
+    const r = await call('GET /blog/export');
+    const bySlug = Object.fromEntries(r.body.articles.map((a: Item) => [a.slug, a]));
+    expect(bySlug.updated.updatedAt).toBe('2026-12-08T10:00:00.000Z');
+    expect(bySlug.autosaved).not.toHaveProperty('updatedAt');
+    expect(bySlug.legacy).not.toHaveProperty('updatedAt');
+  });
+
   it('export pages through the GSI and retries unprocessed keys', async () => {
     const a = article('a'), b = article('b');
     [a, b].forEach(put);

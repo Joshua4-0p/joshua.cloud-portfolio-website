@@ -4,6 +4,7 @@ import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import assert from 'node:assert/strict';
+import { articleStripper } from './article-text.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const patterns = [
@@ -39,8 +40,9 @@ function walk(dir) {
     else if (TEXT.test(name)) scan(p);
   }
 }
+const strip = articleStripper(root);
 function scan(file) {
-  readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
+  strip(file, readFileSync(file, 'utf8')).split('\n').forEach((line, i) => {
     // Hashed asset names and base64 blobs are long uppercase-ish tokens; only test lines of sane length for the ID pattern.
     for (const re of patterns) {
       if (re === patterns[4] && line.length > 2000) continue;

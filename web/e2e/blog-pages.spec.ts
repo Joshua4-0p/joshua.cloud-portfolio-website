@@ -8,11 +8,11 @@ const ARTICLE = `/blog/${standalone.slug}/`;
 const STATS = '**/blog/articles/*/stats';
 const cors = { 'access-control-allow-origin': '*' };
 
-test('/blog/ lists 3 fixture articles', async ({ page }) => {
+test('/blog/ lists every fixture article', async ({ page }) => {
   await page.goto('/blog/');
   await expect(page.locator('h1')).toContainText('Blog');
   const cards = page.locator('main article');
-  await expect(cards).toHaveCount(3);
+  await expect(cards).toHaveCount(blog.articles.length);
   for (const a of blog.articles) {
     await expect(page.getByRole('link', { name: a.title })).toHaveAttribute('href', `/blog/${a.slug}/`);
   }

@@ -34,7 +34,8 @@ function toPublic(i: Item, series: Map<string, Item>): PublicArticle {
     categories: p.categories ?? [], tags: p.tags ?? [],
     ...(s && p.seriesPosition ? { series: { id: s.id, slug: s.slug, name: s.name, position: p.seriesPosition } } : {}),
     date: i.originallyPublishedAt ?? i.publishedAt,
-    // ponytail: no updatedAt — the item's updatedAt also moves on draft autosave; publish needs its own timestamp (Task 24).
+    // Only an update after the first publish counts; the item's updatedAt also moves on draft autosave.
+    ...(i.lastPublishedAt > i.publishedAt ? { updatedAt: i.lastPublishedAt } : {}),
     readingMinutes: p.readingMinutes ?? 1,
   };
 }
@@ -74,6 +75,7 @@ export function makePublicHandler({ ddb, tableName: TableName, getSalt, now = Da
    * status or content change is always seen and anything no longer `published` is dropped. A GSI lags by well under a
    * second, while an Amplify build starts this fetch tens of seconds after the publish that triggered it.
    */
+  // ponytail: the export is one Lambda response (6 MB payload limit); page it when total article bodies approach ~5 MB.
   async function exportAll(): Promise<Res> {
     const ids = [...new Set((await queryAll({
       IndexName: 'GSI1', KeyConditionExpression: '#k = :k',

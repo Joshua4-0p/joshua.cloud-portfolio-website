@@ -262,6 +262,26 @@ describe('publish and unpublish', () => {
     expect(enqueue).not.toHaveBeenCalled(); // already notified
   });
 
+  it('every publish sets lastPublishedAt (first publish included); publishedAt stays the first one', async () => {
+    const set = () => {
+      const u = artUpdate();
+      const names = u.ExpressionAttributeNames ?? {};
+      const pairs = [...u.UpdateExpression!.split(' REMOVE')[0].matchAll(/(#?\w+) = (:\w+)/g)];
+      return Object.fromEntries(pairs.map(([, k, v]) => [names[k] ?? k, u.ExpressionAttributeValues![v]]));
+    };
+    getArticle(draftItem());
+    categories();
+    ddbMock.on(PutCommand).resolves({});
+    ddbMock.on(TransactWriteCommand).resolves({});
+    await call('POST /admin/articles/{id}/publish', { params: { id: 'a1' }, body: {} });
+    expect(set()).toMatchObject({ publishedAt: TS, lastPublishedAt: TS });
+
+    ddbMock.resetHistory();
+    getArticle(publishedItem({ lastPublishedAt: 'P0' }));
+    await call('POST /admin/articles/{id}/publish', { params: { id: 'a1' }, body: {} });
+    expect(set()).toMatchObject({ publishedAt: 'P0', lastPublishedAt: TS });
+  });
+
   it('publish into a series puts a new part last', async () => {
     getArticle(draftItem({ draft: { ...fields, seriesId: 's1', savedAt: 'T0' } }));
     categories();

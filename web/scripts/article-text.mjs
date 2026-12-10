@@ -1,0 +1,16 @@
+// Published article titles, descriptions and /blog/<slug>/ paths (.blog/blog.json, written by fetch-blog.mjs) reach
+// root-level files such as out/sitemap.xml and the home page. They are the owner's writing, not site copy, so both
+// scanners cut them out before matching. JS is never cut: admin code can only leak through it.
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+
+const escapeHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#x27;');
+
+/** (file, text) → text without the published article strings (raw, HTML-escaped and JSON-escaped forms). */
+export function articleStripper(root) {
+  const f = path.join(root, '.blog', 'blog.json');
+  const articles = existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')).articles ?? [] : [];
+  const strings = [...new Set(articles.flatMap((a) => [a.title, a.description, a.slug && `/blog/${a.slug}/`]).filter(Boolean)
+    .flatMap((s) => [s, escapeHtml(s), JSON.stringify(s).slice(1, -1)]))];
+  return (file, text) => (/\.(m?js|map)$/i.test(file) ? text : strings.reduce((t, s) => t.replaceAll(s, ' '), text));
+}

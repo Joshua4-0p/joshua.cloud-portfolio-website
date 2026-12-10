@@ -261,7 +261,8 @@ export function makeAdminHandler({ ddb, amplify, tableName: TableName, appId, br
       ':p': published, ':s': 'published', ':u': ts, ':pa': pubAt, ':slug': slug, ':g1': 'STATUS#published',
       ':v': cur.version, ':prev': cur.status,
     };
-    let expr = 'SET #p = :p, #s = :s, #u = :u, #pa = :pa, #slug = :slug, gsi1pk = :g1, gsi1sk = :pa';
+    // lastPublishedAt moves on every publish (updatedAt also moves on autosave): the export's "Updated" date.
+    let expr = 'SET #p = :p, #s = :s, #u = :u, lastPublishedAt = :u, #pa = :pa, #slug = :slug, gsi1pk = :g1, gsi1sk = :pa';
     if (pos) { expr += ', gsi2pk = :g2, gsi2sk = :g2s'; values[':g2'] = `SERIES#${fields.seriesId}`; values[':g2s'] = pad(pos); }
     else expr += ' REMOVE gsi2pk, gsi2sk';
     const before = cur.status === 'published' ? cur.published?.tags ?? [] : [];

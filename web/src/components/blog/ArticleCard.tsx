@@ -6,7 +6,7 @@ import LiveCounts from './LiveCounts';
 
 // One article card: cover (image or the ProjectCover-style typographic cover), date · first category, title,
 // description, tags and live counts. The stretched title link makes the whole card clickable.
-export default function ArticleCard({ card: a, categoryNames, eager }: { card: CardData; categoryNames: Map<string, string>; eager?: boolean }) {
+export default function ArticleCard({ card: a, categoryNames, eager, heading: H = 'h2' }: { card: CardData; categoryNames: Map<string, string>; eager?: boolean; heading?: 'h2' | 'h3' }) {
   const category = a.categories[0] && (categoryNames.get(a.categories[0]) ?? a.categories[0]);
   return (
     <article className="group relative flex min-w-0 flex-col">
@@ -28,9 +28,9 @@ export default function ArticleCard({ card: a, categoryNames, eager }: { card: C
         <time dateTime={a.date}>{formatDate(a.date)}</time>
         {category && <> · <span className="text-copper-hi">{category}</span></>}
       </p>
-      <h2 className="mt-3 text-2xl font-bold leading-tight">
+      <H className="mt-3 text-2xl font-bold leading-tight">
         <a href={`/blog/${a.slug}/`} className="after:absolute after:inset-0 after:rounded-2xl group-hover:text-copper-hi">{a.title}</a>
-      </h2>
+      </H>
       <p className="mt-3 line-clamp-3 text-bone/80">{a.description}</p>
       {a.tags.length > 0 && (
         <ul className="mt-4 flex flex-wrap gap-x-3 gap-y-1 font-mono text-xs text-ash" aria-label="Tags">
