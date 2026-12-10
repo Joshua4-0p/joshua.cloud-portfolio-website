@@ -6,7 +6,7 @@ export default function Superpowers() {
       <div className="mx-auto max-w-[1600px]">
         <div className="flex items-end justify-between gap-6">
           <h2 id="superpowers-title" data-reveal className="font-display text-[clamp(60px,14vw,230px)]">Superpowers</h2>
-          <p className="hidden pb-4 pr-24 font-mono text-xs tracking-[0.2em] text-ash-deep md:block">SKILLS / WITH PROOF</p>
+          <p className="hidden pb-4 pr-24 font-mono text-xs tracking-[0.2em] text-ash-deep lg:block">SKILLS / WITH PROOF</p>
         </div>
         <ol className="mt-10 grid border-t border-ink lg:grid-cols-5">
           {superpowers.map((s) => (

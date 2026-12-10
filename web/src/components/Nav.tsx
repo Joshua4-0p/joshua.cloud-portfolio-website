@@ -8,6 +8,7 @@ export const NAV_LINKS = [
   { label: 'SUPERPOWERS', href: '#superpowers' },
   { label: 'WORK', href: '#work' },
   { label: 'DRUM', href: '#drum' },
+  { label: 'BLOG', href: '/blog/' },
   { label: 'CONTACT', href: '#contact' },
 ];
 
@@ -18,6 +19,7 @@ export default function Nav() {
   const dialog = useRef<HTMLDivElement>(null);
   // Off the home page every in-page anchor points back to the home page's sections.
   const base = usePathname() === '/' ? '' : '/';
+  const to = (href: string) => (href[0] === '#' ? base + href : href);
 
   useEffect(() => {
     const onScroll = () => setCollapsed(window.scrollY > 120);
@@ -53,10 +55,10 @@ export default function Nav() {
             <Emblem className="h-9 w-9 text-copper" />
             <span className="font-mono text-sm tracking-[0.2em]">JOSUE</span>
           </a>
-          <ul className="hidden items-center gap-6 font-mono text-[13px] tracking-wider md:flex lg:gap-10">
+          <ul className="hidden items-center gap-4 font-mono text-[13px] tracking-wider md:flex lg:gap-10">
             {NAV_LINKS.map((l) => (
               <li key={l.href}>
-                <a href={base + l.href} data-nav-link className="group text-bone/85 transition-colors hover:text-copper-hi">
+                <a href={to(l.href)} data-nav-link className="group text-bone/85 transition-colors hover:text-copper-hi">
                   <span aria-hidden="true">[ </span>{l.label}<span aria-hidden="true"> ]</span>
                 </a>
               </li>
@@ -105,7 +107,7 @@ export default function Nav() {
             {NAV_LINKS.map((l, i) => (
               <li key={l.href} className="border-b rule">
                 <a
-                  href={base + l.href}
+                  href={to(l.href)}
                   data-nav-link
                   onClick={() => setOpen(false)}
                   className="flex items-baseline gap-4 py-3 text-bone transition-colors hover:text-copper-hi"
