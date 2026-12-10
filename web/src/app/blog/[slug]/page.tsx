@@ -102,7 +102,7 @@ export default async function ArticlePage({ params }: PageProps<'/blog/[slug]'>)
           </ul>
           {nav && <SeriesBox nav={nav} className="mt-8" />}
         </header>
-        {a.coverImage && <img src={a.coverImage} alt="" width={1280} height={800} className="mt-10 aspect-[16/10] h-auto w-full rounded-2xl object-cover" />}
+        {a.coverImage && <img src={a.coverImage} alt="" width={1280} height={800} className="mt-10 aspect-[16/10] h-auto w-full rounded-2xl bg-ink object-contain" />}
         <div className="mt-12">
           <ArticleGone slug={a.slug}><ArticleBody html={renderArticle(a.body)} /></ArticleGone>
         </div>
