@@ -129,6 +129,9 @@ export function makePublicHandler({ ddb, tableName: TableName, getSalt, now = Da
   /**
    * A view counts once per visitor per 30 minutes; a reader counts once ever. DynamoDB TTL deletes lag by up to 48 h,
    * so an expired VIEW item is treated as absent (`#ttl < :now`). Only salted hashes are stored.
+   * ponytail: the visitorId is client-chosen, so a script minting fresh UUIDs can inflate views/readers (bounded only by
+   * the 5 rps route throttle); upgrade = per-IP-hash cap with RL# TTL items, or a server-signed visitor token.
+   * READER# items deliberately have no TTL: lifetime unique readers.
    */
   async function view(e: APIGatewayProxyEventV2): Promise<Res> {
     const id = e.pathParameters?.id ?? '';

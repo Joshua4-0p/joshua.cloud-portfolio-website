@@ -1,5 +1,5 @@
 // Blog API client. Base URL: NEXT_PUBLIC_BLOG_API (the admin site sets it to the admin API). Never throws.
-import { getAccessToken } from '../auth';
+// ../auth (oidc-client-ts) is imported only for auth:true calls, so public pages do not ship it.
 
 export type ApiResult<T> = { ok: true; data: T; etag?: string } | { ok: false; status: number; error: string; body?: unknown };
 export type ApiInit = RequestInit & { auth?: boolean; ifMatch?: number; timeoutMs?: number };
@@ -11,7 +11,7 @@ export async function blogApi<T>(path: string, init: ApiInit = {}): Promise<ApiR
     if (ifMatch !== undefined) h.set('if-match', String(ifMatch));
     if (typeof rest.body === 'string' && !h.has('content-type')) h.set('content-type', 'application/json');
     if (auth) {
-      const token = await getAccessToken();
+      const token = await (await import('../auth')).getAccessToken();
       if (token) h.set('authorization', `Bearer ${token}`);
     }
     const timeout = AbortSignal.timeout(timeoutMs);

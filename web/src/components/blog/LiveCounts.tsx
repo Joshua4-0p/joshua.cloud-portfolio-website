@@ -13,7 +13,8 @@ const n = (v: number, one: string, many = `${one}s`) => `${v.toLocaleString('en-
  */
 export default function LiveCounts({ articleId, slug, mode }: { articleId: string; slug?: string; mode: 'card' | 'article' }) {
   const [stats, setStats] = useState<Stats | null>(null);
-  const posted = useRef(false);
+  const [fresh, setFresh] = useState<{ views: number; readers: number } | null>(null);
+  const posted = useRef<string | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -26,12 +27,12 @@ export default function LiveCounts({ articleId, slug, mode }: { articleId: strin
     if (mode !== 'article' || !process.env.NEXT_PUBLIC_BLOG_API) return;
     let live = true;
     const post = () => {
-      if (posted.current || document.visibilityState !== 'visible') return;
-      posted.current = true;
+      if (posted.current === articleId || document.visibilityState !== 'visible') return;
+      posted.current = articleId;
       document.removeEventListener('visibilitychange', post);
       blogApi<{ views: number; readers: number }>(`/blog/articles/${encodeURIComponent(articleId)}/view`, {
         method: 'POST', body: JSON.stringify({ visitorId: visitorId() }), timeoutMs: 5000,
-      }).then((r) => { if (live && r.ok) setStats((s) => (s ? { ...s, views: r.data.views, readers: r.data.readers } : s)); });
+      }).then((r) => { if (live && r.ok) setFresh(r.data); });
     };
     post();
     document.addEventListener('visibilitychange', post);
@@ -39,8 +40,9 @@ export default function LiveCounts({ articleId, slug, mode }: { articleId: strin
   }, [articleId, mode]);
 
   if (!stats) return null;
+  const shown = mode === 'article' && fresh ? { ...stats, ...fresh } : stats; // the view response is newer than the GET, whichever lands first
   const parts = mode === 'article'
-    ? [n(stats.views, 'view'), n(stats.readers, 'reader'), n(stats.likes, 'like'), n(stats.comments, 'comment')]
-    : [n(stats.views, 'view'), n(stats.likes, 'like'), n(stats.comments, 'comment')];
+    ? [n(shown.views, 'view'), n(shown.readers, 'reader'), n(shown.likes, 'like'), n(shown.comments, 'comment')]
+    : [n(shown.views, 'view'), n(shown.likes, 'like'), n(shown.comments, 'comment')];
   return <p className="font-mono text-xs tracking-wider text-ash" data-live-counts>{parts.join(' · ')}</p>;
 }

@@ -140,3 +140,15 @@ test('counts stay hidden, with no error shown, when the API answers 429', async 
   await expect(page.locator('[data-live-counts]')).toHaveCount(0);
   await expect(page.getByText('This article is no longer available')).toHaveCount(0);
 });
+
+test('the view response wins even when the stats GET lands after it', async ({ page }) => {
+  await page.route(STATS, async (r) => {
+    await new Promise((res) => setTimeout(res, 1000));
+    return r.fulfill({ status: 200, headers: cors, contentType: 'application/json', body: '{"views":41,"readers":9,"likes":3,"comments":1}' });
+  });
+  await page.route(VIEW, (r) => r.request().method() === 'OPTIONS'
+    ? r.fulfill({ status: 204, headers: { ...cors, 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'POST' } })
+    : r.fulfill({ status: 200, headers: cors, contentType: 'application/json', body: '{"views":42,"readers":10}' }));
+  await page.goto(ARTICLE);
+  await expect(page.locator('[data-live-counts]')).toHaveText('42 views · 10 readers · 3 likes · 1 comment');
+});

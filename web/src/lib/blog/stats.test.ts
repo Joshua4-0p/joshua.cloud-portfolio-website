@@ -28,6 +28,18 @@ describe('articleStats', () => {
     expect(await articleStats('gone')).toMatchObject({ ok: false, status: 404, error: 'not_found' });
   });
 
+  it('does not remember a failed read (a revisit retries) but remembers the 404 not_found answer', async () => {
+    fetchMock.mockResolvedValueOnce(json(500, {})).mockResolvedValueOnce(json(200, { views: 1, readers: 1, likes: 0, comments: 0 }));
+    const { articleStats } = await fresh();
+    expect(await articleStats('a')).toMatchObject({ ok: false, status: 500 });
+    expect(await articleStats('a')).toMatchObject({ ok: true });
+    expect(await articleStats('a')).toMatchObject({ ok: true });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    fetchMock.mockResolvedValue(json(404, { error: 'not_found' }));
+    await articleStats('b'); await articleStats('b');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it('makes no request when no API is configured', async () => {
     process.env.NEXT_PUBLIC_BLOG_API = '';
     const { articleStats } = await fresh();
