@@ -55,7 +55,7 @@ test('Writing links to internal blog articles', async ({ page }) => {
   await expect(links.first()).toContainText('Hello, Cloud');
   await expect(links.first()).toContainText('5 Dec 2026 · Blog');
   const elsewhere = page.getByRole('region', { name: 'Elsewhere' });
-  await expect(elsewhere.getByRole('link', { name: /blog/i })).toHaveAttribute('href', '/blog/');
+  await expect(elsewhere.getByRole('link', { name: 'Blog on this site' })).toHaveAttribute('href', '/blog/');
   await expect(elsewhere).toContainText('Earlier posts: dev.to/joshuaer');
   await links.first().click();
   await expect(page).toHaveURL(/\/blog\/hello-cloud\/$/);

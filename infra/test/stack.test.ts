@@ -47,7 +47,9 @@ describe('TalkingDrumStack', () => {
     const canary = Object.values(t.findResources('AWS::Synthetics::Canary'))[0] as any;
     const script: string = canary.Properties.Code.Script;
     expect(script).toContain('"https://example.com/blog/"');
-    expect(script).toMatch(/blog[\s\S]*status\(\) !== 200[\s\S]*includes\('Blog'\)/);
+    // Status 200 and the blog index's own <title>, not just the word Blog (every page's footer has it).
+    expect(script).toMatch(/blog[\s\S]*status\(\) !== 200[\s\S]*page\.title\(\)\)\.startsWith\('Blog —'\)/);
+    expect(script).not.toContain("includes('Blog')");
     expect(script).toContain('The drum has a message for you'); // the home check stays
   });
   it('a failed Amplify build of main emails ops-alerts', () => {
@@ -63,11 +65,19 @@ describe('TalkingDrumStack', () => {
     expect(rule.Targets[0].Arn).toEqual({ Ref: opsId });
     const tr = rule.Targets[0].InputTransformer;
     expect(tr.InputPathsMap).toMatchObject({ 'detail-appId': '$.detail.appId', 'detail-branchName': '$.detail.branchName', 'detail-jobId': '$.detail.jobId' });
-    expect(tr.InputTemplate).toContain('https://console.aws.amazon.com/amplify/home?region=us-east-1#<detail-appId>/<detail-branchName>/<detail-jobId>');
-    // EventBridge may publish, and CloudWatch alarms still can now that the topic has a policy.
+    // One JSON string per line: SNS emails plain lines, not one quoted blob.
+    expect(tr.InputTemplate).toBe([
+      '"Amplify build FAILED for app <detail-appId>, branch <detail-branchName>, job <detail-jobId>."',
+      '"The previous version of the site stays live."',
+      '"Details: https://console.aws.amazon.com/amplify/home?region=us-east-1#<detail-appId>/<detail-branchName>/<detail-jobId>"',
+    ].join('\n'));
+    // EventBridge may publish (only for this rule), and CloudWatch alarms still can now that the topic has a policy.
+    const ruleId = Object.keys(t.findResources('AWS::Events::Rule'))[0];
     const stmts = (Object.values(t.findResources('AWS::SNS::TopicPolicy')) as any[])
       .filter((p) => p.Properties.Topics.some((x: any) => x.Ref === opsId)).flatMap((p) => p.Properties.PolicyDocument.Statement);
-    expect(stmts).toContainEqual(expect.objectContaining({ Effect: 'Allow', Action: 'sns:Publish', Principal: { Service: 'events.amazonaws.com' } }));
+    const fromEvents = stmts.filter((x) => x.Principal?.Service === 'events.amazonaws.com');
+    expect(fromEvents).toEqual([expect.objectContaining({ Effect: 'Allow', Action: 'sns:Publish', Condition: { ArnEquals: { 'aws:SourceArn': { 'Fn::GetAtt': [ruleId, 'Arn'] } } } })]);
+    for (const x of fromEvents) expect(x.Condition).toBeTruthy(); // no unconditioned events.amazonaws.com grant
     expect(stmts).toContainEqual(expect.objectContaining({ Effect: 'Allow', Action: 'sns:Publish', Principal: { Service: 'cloudwatch.amazonaws.com' } }));
   });
   it('three alarms to ops-alerts, notBreaching', () => {

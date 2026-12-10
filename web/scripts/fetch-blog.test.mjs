@@ -11,7 +11,7 @@ const script = path.join(import.meta.dirname, 'fetch-blog.mjs');
 const out = path.join(import.meta.dirname, '..', '.blog', 'blog.json');
 const snapshot = () => (existsSync(out) ? readFileSync(out, 'utf8') : null);
 const run = (env) => new Promise((resolve) => {
-  const base = { ...process.env, SITE_TARGET: '', BLOG_FIXTURE: '', BLOG_FIXTURE_FILE: '', NEXT_PUBLIC_BLOG_API: '' };
+  const base = { ...process.env };
   for (const k of ['BLOG_FIXTURE', 'BLOG_FIXTURE_FILE', 'NEXT_PUBLIC_BLOG_API', 'SITE_TARGET']) delete base[k];
   const p = spawn(process.execPath, [script], { env: { ...base, ...env } });
   let text = '';

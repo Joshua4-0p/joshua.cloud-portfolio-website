@@ -58,6 +58,8 @@ export default function PrivacyPage() {
               <li>Your sound on/off choice and which drum messages you have decoded.</li>
               <li>When you sign in, your sign-in session, so you stay signed in. Signing out removes it.</li>
             </ul>
+
+            <H2>The talking drum</H2>
             <p>
               Playing the talking drum sends only the four beats you played. They are counted, kept in a queue for 4 days and
               may be emailed to me. Nothing about you is attached.

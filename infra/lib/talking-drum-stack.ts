@@ -12,7 +12,6 @@ import * as cw from 'aws-cdk-lib/aws-cloudwatch';
 import * as cwActions from 'aws-cdk-lib/aws-cloudwatch-actions';
 import * as budgets from 'aws-cdk-lib/aws-budgets';
 import * as events from 'aws-cdk-lib/aws-events';
-import * as targets from 'aws-cdk-lib/aws-events-targets';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as apigw from 'aws-cdk-lib/aws-apigatewayv2';
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
@@ -101,7 +100,8 @@ exports.handler = async () => {
   if (!html.includes('The drum has a message for you')) throw new Error('marker text missing');
   const blog = await page.goto(${JSON.stringify(`${siteUrl.replace(/\/$/, '')}/blog/`)}, { waitUntil: 'domcontentloaded', timeout: 30000 });
   if (!blog || blog.status() !== 200) throw new Error('blog: unexpected status ' + (blog && blog.status()));
-  if (!(await page.content()).includes('Blog')) throw new Error('blog: marker text missing');
+  // The blog index's own <title> ("Blog — <name>"): the word Blog alone is in every page's footer.
+  if (!(await page.title()).startsWith('Blog —')) throw new Error('blog: index title missing');
 };`),
       }),
       artifactsBucketLifecycleRules: [{ expiration: cdk.Duration.days(7) }],
@@ -128,21 +128,33 @@ exports.handler = async () => {
 
     // A failed Amplify build of the portfolio's main branch (e.g. GET /blog/export failed) emails ops-alerts.
     const ev = (p: string) => events.EventField.fromPath(`$.detail.${p}`);
-    new events.Rule(this, 'AmplifyBuildFailed', {
+    const buildFailed = new events.Rule(this, 'AmplifyBuildFailed', {
       description: 'Amplify build of the portfolio main branch failed',
       eventPattern: {
         source: ['aws.amplify'],
         detailType: ['Amplify Deployment Status Change'],
         detail: { appId: [amplifyAppId], branchName: ['main'], jobStatus: ['FAILED'] },
       },
-      targets: [new targets.SnsTopic(ops, {
-        message: events.RuleTargetInput.fromText(
-          `Amplify build FAILED for app ${ev('appId')}, branch ${ev('branchName')}, job ${ev('jobId')}. The previous version of the site stays live. ` +
-          `Details: https://console.aws.amazon.com/amplify/home?region=us-east-1#${ev('appId')}/${ev('branchName')}/${ev('jobId')}`),
-      })],
     });
-    // The SnsTopic target gives the topic a resource policy (EventBridge may publish), which replaces SNS's default
-    // policy: allow CloudWatch alarms (here and in BlogStack) to keep publishing.
+    // Not targets.SnsTopic: it grants events.amazonaws.com publish with no condition. This target is the same
+    // (topic ARN + input) and the grant below is limited to this rule. One quoted string per line = plain text email.
+    buildFailed.addTarget({
+      bind: () => ({
+        arn: ops.topicArn,
+        input: events.RuleTargetInput.fromMultilineText([
+          `Amplify build FAILED for app ${ev('appId')}, branch ${ev('branchName')}, job ${ev('jobId')}.`,
+          'The previous version of the site stays live.',
+          `Details: https://console.aws.amazon.com/amplify/home?region=us-east-1#${ev('appId')}/${ev('branchName')}/${ev('jobId')}`,
+        ].join('\n')),
+      }),
+    });
+    ops.addToResourcePolicy(new iam.PolicyStatement({
+      actions: ['sns:Publish'],
+      principals: [new iam.ServicePrincipal('events.amazonaws.com')],
+      resources: [ops.topicArn],
+      conditions: { ArnEquals: { 'aws:SourceArn': buildFailed.ruleArn } },
+    }));
+    // A topic policy replaces SNS's default policy: allow CloudWatch alarms (here and in BlogStack) to keep publishing.
     ops.addToResourcePolicy(new iam.PolicyStatement({
       actions: ['sns:Publish'],
       principals: [new iam.ServicePrincipal('cloudwatch.amazonaws.com')],

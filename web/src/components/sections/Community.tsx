@@ -114,7 +114,7 @@ export default function Community() {
           <section aria-labelledby="elsewhere-title" className="md:col-span-4">
             <Label id="elsewhere-title">ELSEWHERE</Label>
             <p className="text-[15px] leading-relaxed text-bone/80">
-              Blog: <Link className="underline decoration-copper underline-offset-4 hover:text-copper-hi" href="/blog/">joshua.cloud/blog</Link>
+              <Link className="underline decoration-copper underline-offset-4 hover:text-copper-hi" href="/blog/">Blog on this site</Link>
               <br />
               Earlier posts: <a className="underline decoration-copper underline-offset-4 hover:text-copper-hi" href={profile.links.devto}>dev.to/joshuaer</a>
               <br />
