@@ -67,6 +67,8 @@ describe('parseMarkdownFile', () => {
     expect(r.fields.description!.split(' ')).toHaveLength(150);
     expect(r.originallyPublishedAt).toBeUndefined();
     expect(r.warnings.length).toBeGreaterThanOrEqual(3);
+    const long = parseMarkdownFile(`---\ndescription: ${'x'.repeat(30).concat(' ').repeat(80)}\n---\n# T`);
+    expect(long.fields.description).toHaveLength(2000); // under 150 words, over 2,000 chars: the API would 400
   });
 
   it('web and local images are listed', () => {

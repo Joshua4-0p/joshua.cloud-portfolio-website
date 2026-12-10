@@ -98,6 +98,10 @@ export function parseMarkdownFile(text: string): ParsedMarkdown {
     description = description.split(/\s+/).slice(0, LIMITS.descriptionWords).join(' ');
     warnings.push(`The description was cut to ${LIMITS.descriptionWords} words.`);
   }
+  if (description.length > LIMITS.descriptionChars) {
+    description = description.slice(0, LIMITS.descriptionChars);
+    warnings.push(`The description was cut to ${LIMITS.descriptionChars} characters.`);
+  }
 
   const rawTags = list('tags');
   const altered = rawTags.filter((t) => normTag(t) && normTag(t) !== t.toLowerCase());

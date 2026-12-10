@@ -40,6 +40,12 @@ describe('rules', () => {
     expect(piiHits('my cgpa, Date of Birth and WhatsApp: x')).toEqual(['grade point average', 'birth or WhatsApp detail']));
 
   describe('code-aware image check', () => {
+    it('reference definitions stay linear on 200 KB of "[a" lines', () => {
+      const md = '[a\n'.repeat(66_000) + ']';
+      const t = Date.now();
+      imageMatches(md);
+      expect(Date.now() - t).toBeLessThan(500);
+    });
     const badge = '![b](https://github.com/x/badge.svg)';
     const real = '![r](https://evil.net/r.png)';
     const code = [

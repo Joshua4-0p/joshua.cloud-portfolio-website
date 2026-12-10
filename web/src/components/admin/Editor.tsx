@@ -286,6 +286,7 @@ export default function Editor({ id: openId, onCreate }: { id: string | null; on
   }
 
   function insertImages(files: File[]) {
+    if (restore) return; // the editor is paused: a drop must not overwrite the offered device copy
     for (const file of files) {
       // Unique per upload: same-name files (two pasted image.png) must each come back to their own spot.
       let ph = `![Uploading ${file.name}…]()`;

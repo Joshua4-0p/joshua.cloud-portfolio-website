@@ -37,8 +37,8 @@ const ALT = String.raw`(?:\\.|[^\\\[\]]|\[(?:\\.|[^\\\[\]]|\[(?:\\.|[^\\\[\]])*\
 const IMAGE_RE = new RegExp(String.raw`(!\[${ALT}\]\(\s*<?)([^)\s>]+)`, 'g');
 /** `![alt][ref]`, `![alt][]`, `![alt]`: group 2 the reference, else group 1 the alt is the reference. */
 const REF_IMAGE_RE = new RegExp(String.raw`!\[(${ALT})\](?!\()(?:\[([^\]]*)\])?`, 'g');
-/** `[ref]: url` (the URL may be on the next line). */
-const REF_DEF_RE = /^ {0,3}\[([^\]]+)\]:[ \t]*(?:\r?\n[ \t]*)?<?([^\s>]+)/gm;
+/** `[ref]: url` (the URL may be on the next line). Label bounded to one line, ≤ 999 chars (CommonMark max): unbounded it went quadratic. */
+const REF_DEF_RE = /^ {0,3}\[([^\]\n]{1,999})\]:[ \t]*(?:\r?\n[ \t]*)?<?([^\s>]+)/gm;
 const label = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
 
 /** Every image URL in a body outside code, with its offsets: inline images and the definitions image references use. */
