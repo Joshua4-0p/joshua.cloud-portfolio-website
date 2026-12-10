@@ -18,10 +18,7 @@ export async function generateMetadata({ params }: PageProps<'/blog/[slug]'>): P
   const { slug } = await params;
   const a = getArticle(slug);
   const url = `/blog/${slug}/`;
-  if (!a) {
-    const title = 'Nothing here yet';
-    return { title, robots: { index: false }, alternates: { canonical: url }, openGraph: { type: 'website', url, title, images: ['/og.png'] } };
-  }
+  if (!a) return { title: 'Nothing here yet', robots: { index: false }, openGraph: null, twitter: null }; // the placeholder: no canonical, no OG
   const title = `${a.title} — ${profile.shortName}`;
   const image = a.coverImage ?? '/og.png';
   return {
@@ -48,14 +45,15 @@ export default async function ArticlePage({ params }: PageProps<'/blog/[slug]'>)
     );
   }
   const names = new Map(loadBlog().categories.map((c) => [c.slug, c.name]));
+  // Pagefind indexes article pages only (data-pagefind-body; scripts/postbuild.mjs); the category slug is the search filter.
   return (
-    <article className="mx-auto max-w-[70ch]">
+    <article data-pagefind-body className="mx-auto max-w-[70ch]">
       <header>
         {a.series && (
           <p className="font-mono text-xs tracking-[0.2em] text-copper-hi">{a.series.name.toUpperCase()} · PART {a.series.position}</p>
         )}
-        <h1 data-reveal className="font-display mt-4 text-[clamp(44px,7vw,96px)] leading-[0.95]">{a.title}</h1>
-        <p className="mt-6 text-xl leading-relaxed text-bone/80">{a.description}</p>
+        <h1 data-reveal data-pagefind-meta="title" className="font-display mt-4 text-[clamp(44px,7vw,96px)] leading-[0.95]">{a.title}</h1>
+        <p data-pagefind-meta="description" className="mt-6 text-xl leading-relaxed text-bone/80">{a.description}</p>
         <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-4 border-y rule py-5">
           <div className="flex items-center gap-3">
             <img src="/images/portrait-chip-320.webp" alt="" width={44} height={44} className="h-11 w-11 rounded-full object-cover" />
@@ -65,13 +63,13 @@ export default async function ArticlePage({ params }: PageProps<'/blog/[slug]'>)
             </div>
           </div>
           <p className="font-mono text-xs tracking-wider text-ash">
-            <time dateTime={a.date}>{formatDate(a.date)}</time> · {a.readingMinutes} min read
+            <time dateTime={a.date} data-pagefind-meta={`date:${a.date}`}>{formatDate(a.date)}</time> · {a.readingMinutes} min read
           </p>
           <LiveCounts articleId={a.id} slug={a.slug} mode="article" />
         </div>
         <ul className="mt-5 flex flex-wrap gap-2 font-mono text-xs" aria-label="Categories and tags">
           {a.categories.map((c) => (
-            <li key={c} className="rounded-full border border-copper/60 px-3 py-1 text-copper-hi">{names.get(c) ?? c}</li>
+            <li key={c} data-pagefind-filter={`category:${c}`} className="rounded-full border border-copper/60 px-3 py-1 text-copper-hi">{names.get(c) ?? c}</li>
           ))}
           {a.tags.map((t) => <li key={t} className="px-1 py-1 text-ash">#{t}</li>)}
         </ul>

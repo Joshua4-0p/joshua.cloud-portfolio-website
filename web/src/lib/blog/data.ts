@@ -13,5 +13,4 @@ export function loadBlog(): BlogExport {
 
 export const getArticle = (slug: string): PublicArticle | undefined => loadBlog().articles.find((a) => a.slug === slug);
 
-export const formatDate = (iso: string): string =>
-  new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+export { formatDate } from './listing';

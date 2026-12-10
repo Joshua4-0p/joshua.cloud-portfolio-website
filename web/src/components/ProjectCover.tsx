@@ -1,6 +1,9 @@
 import type { Project } from '@/content/site';
 import Emblem from './Emblem';
 
+export const COVER_BACKGROUND =
+  'radial-gradient(90% 70% at 85% 110%, rgb(200 116 60 / 0.55), transparent 60%), radial-gradient(60% 50% at 0% 0%, rgb(232 160 106 / 0.12), transparent 70%), #141416';
+
 // Generated typographic cover: project name in Anton on ink with a copper glow, tags, emblem glyph.
 // Spans only, so it can sit inside a <summary>.
 export default function ProjectCover({ project, index }: { project: Project; index?: number }) {
@@ -8,10 +11,7 @@ export default function ProjectCover({ project, index }: { project: Project; ind
     <span
       aria-hidden="true"
       className="relative flex aspect-[16/10] w-full flex-col justify-between overflow-hidden rounded-[inherit] p-5 text-bone"
-      style={{
-        background:
-          'radial-gradient(90% 70% at 85% 110%, rgb(200 116 60 / 0.55), transparent 60%), radial-gradient(60% 50% at 0% 0%, rgb(232 160 106 / 0.12), transparent 70%), #141416',
-      }}
+      style={{ background: COVER_BACKGROUND }}
     >
       <span className="flex items-start justify-between font-mono text-[11px] uppercase tracking-widest text-copper-hi">
         <span>{index !== undefined ? `0${index + 1} · ` : ''}{project.period}</span>

@@ -64,3 +64,5 @@ export interface CommentDTO {
   updatedAt?: string;
   deleted?: boolean;
 }
+/** One card on /blog/ (and one row of /blog/index.json). */
+export type CardData = Pick<PublicArticle, 'id' | 'slug' | 'title' | 'description' | 'date' | 'categories' | 'tags' | 'coverImage'>;
