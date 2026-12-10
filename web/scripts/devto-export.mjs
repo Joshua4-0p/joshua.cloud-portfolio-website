@@ -37,7 +37,7 @@ let last = 0;
 /** GET as JSON at most once a second; up to 3 retries on 429 (Retry-After, else 2/4/8 s). */
 async function get(url) {
   for (let retry = 0; ; retry++) {
-    await sleep(last + 1000 - Date.now());
+    await sleep(Math.max(0, last + 1000 - Date.now()));
     last = Date.now();
     const res = await fetch(url, { headers: { accept: 'application/vnd.forem.api-v1+json', 'user-agent': 'devto-export' } });
     if (res.status === 429 && retry < 3) { await sleep((Number(res.headers.get('retry-after')) || 2 ** (retry + 1)) * 1000); continue; }
