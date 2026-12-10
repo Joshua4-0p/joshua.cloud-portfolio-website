@@ -33,6 +33,9 @@ test('shows title, description, author, date, updated date, reading time, catego
   await expect(header).toContainText('Updated 8 Dec 2026');
   await expect(header).toContainText('1 min read');
   await expect(header.getByRole('link', { name: 'Cloud Computing' })).toHaveAttribute('href', '/blog/category/cloud-computing/');
+  // A category slug missing from the taxonomy is a plain chip, not a link to a page that does not exist.
+  await expect(header.locator('[data-orphan-category]')).toHaveText('orphan-topic');
+  await expect(header.locator('a[href="/blog/category/orphan-topic/"]')).toHaveCount(0);
   await expect(header).toContainText('#aws');
   await expect(header).toContainText('#serverless');
   await expect(header.locator('[data-live-counts]')).toHaveText(/41 views · 9 readers · 3 likes · 1 comment/);
@@ -194,7 +197,7 @@ test('rss.xml parses with the fixture items', async ({ page }) => {
   expect(feed!.items.map((i) => i.title)).toEqual(blog.articles.slice(0, 20).map((a) => a.title));
   expect(feed!.items[0]).toEqual({
     title: hello.title, link: canonical, guid: canonical, permalink: 'true', pubDate: 'Sat, 05 Dec 2026 09:00:00 GMT',
-    description: hello.description, categories: ['Cloud Computing'],
+    description: hello.description, categories: ['Cloud Computing', 'orphan-topic'], // the orphan slug is listed raw
   });
 });
 
@@ -202,7 +205,7 @@ test('sitemap lists articles and not __empty__', async ({ page }) => {
   const xml = await (await page.request.get('/sitemap.xml')).text();
   const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
   const want = ['/', '/how-it-works/', '/privacy/', '/blog/', ...blog.articles.map((a) => `/blog/${a.slug}/`), '/blog/series/cdk-from-zero/',
-    ...blog.categories.map((c) => `/blog/category/${c.slug}/`)].map((p) => `${SITE_URL}${p}`);
+    ...blog.categories.filter((c) => blog.articles.some((a) => a.categories.includes(c.slug))).map((c) => `/blog/category/${c.slug}/`)].map((p) => `${SITE_URL}${p}`);
   expect(locs.sort()).toEqual(want.sort());
   expect(xml).not.toContain('__empty__');
   expect(xml).toMatch(new RegExp(`<loc>${canonical}</loc>\\s*<lastmod>${hello.updatedAt}</lastmod>`));

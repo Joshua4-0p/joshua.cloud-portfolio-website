@@ -140,6 +140,9 @@ export function makePublicHandler({ ddb, tableName: TableName, getSalt, now = Da
     if (!ID_RE.test(id)) return err(400, 'invalid');
     const visitorId = parseJson<{ visitorId?: unknown }>(e, 8 * 1024)?.visitorId;
     if (typeof visitorId !== 'string' || !UUID_RE.test(visitorId)) return err(400, 'invalid');
+    // ponytail: liveness reads the whole article item with ConsistentRead (here and in articleStats); a ProjectionExpression
+    // does not cut the RRU charge, so each request costs RRUs proportional to item size (~50 RRU for a 200 KB body at the 5 rps
+    // throttle). Upgrade = a small `live` flag on the SLUG#/STATS item, read instead of the article.
     const a = await get(art(id));
     if (!isLive(a)) return notFound();
     const h = hashVisitor(visitorId.toLowerCase(), await getSalt());

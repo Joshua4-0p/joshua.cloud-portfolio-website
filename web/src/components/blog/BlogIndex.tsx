@@ -113,7 +113,7 @@ export default function BlogIndex({ initial, total, categories, activeCategory }
   const count = filtered || all ? list.length : total;
 
   const status = failed ? "Couldn't load articles."
-    : loading ? 'Loading articles…'
+    : loading ? '' // quiet while loading (the list is aria-busy): no announcement per debounced keystroke
     : count ? `${count} article${count === 1 ? '' : 's'}`
     : filtered ? NO_MATCH
     : activeCategory ? 'No articles in this category yet'
@@ -159,7 +159,7 @@ export default function BlogIndex({ initial, total, categories, activeCategory }
         )}
       </div>
 
-      <div ref={grid} className="mt-8 grid gap-x-8 gap-y-14 sm:grid-cols-2 lg:grid-cols-3">
+      <div ref={grid} aria-busy={loading || undefined} className="mt-8 grid gap-x-8 gap-y-14 sm:grid-cols-2 lg:grid-cols-3">
         {list.slice(0, shown).map((c, i) => <ArticleCard key={c.id} card={c} categoryNames={names} eager={i === 0} />)}
         {loading && [0, 1, 2].map((i) => (
           <div key={i} data-skeleton aria-hidden="true" className="flex flex-col gap-4 motion-safe:animate-pulse">

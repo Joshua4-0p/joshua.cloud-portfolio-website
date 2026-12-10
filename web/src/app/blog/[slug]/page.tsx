@@ -93,14 +93,16 @@ export default async function ArticlePage({ params }: PageProps<'/blog/[slug]'>)
           <ul className="mt-5 flex flex-wrap gap-2 font-mono text-xs" aria-label="Categories and tags">
             {a.categories.map((c) => (
               <li key={c} data-pagefind-ignore data-pagefind-filter={`category:${c}`}>
-                <Link href={`/blog/category/${c}/`} className="inline-block rounded-full border border-copper/60 px-3 py-1 text-copper-hi hover:border-copper-hi hover:text-bone">{names.get(c) ?? c}</Link>
+                {names.has(c)
+                  ? <Link href={`/blog/category/${c}/`} className="inline-block rounded-full border border-copper/60 px-3 py-1 text-copper-hi hover:border-copper-hi hover:text-bone">{names.get(c)}</Link>
+                  : <span data-orphan-category className="inline-block rounded-full border border-copper/60 px-3 py-1 text-copper-hi">{c}</span>}
               </li>
             ))}
             {a.tags.map((t) => <li key={t} className="px-1 py-1 text-ash">#{t}</li>)}
           </ul>
           {nav && <SeriesBox nav={nav} className="mt-8" />}
         </header>
-        {a.coverImage && <img src={a.coverImage} alt="" className="mt-10 w-full rounded-2xl" />}
+        {a.coverImage && <img src={a.coverImage} alt="" width={1280} height={800} className="mt-10 aspect-[16/10] h-auto w-full rounded-2xl object-cover" />}
         <div className="mt-12">
           <ArticleGone slug={a.slug}><ArticleBody html={renderArticle(a.body)} /></ArticleGone>
         </div>

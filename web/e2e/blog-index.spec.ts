@@ -47,6 +47,13 @@ test('cards show title, description, date, category, tags, image and counts', as
   expect(asked[0].split(',').sort()).toEqual(blog.articles.map((a) => a.id).sort());
 });
 
+test('search finds an article by a word only in its title', async ({ page }) => {
+  await page.goto('/blog/');
+  await search(page).fill('Gateway');
+  await expect(titles(page)).toHaveText(['API Gateway basics'], SEARCH);
+  await expect(page.getByRole('status')).toHaveText('1 article');
+});
+
 test('search finds an article by a word only in its body', async ({ page }) => {
   let release!: () => void;
   const held = new Promise<void>((r) => (release = r));

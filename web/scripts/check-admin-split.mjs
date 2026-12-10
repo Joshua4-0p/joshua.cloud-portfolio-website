@@ -33,7 +33,7 @@ function checkPortfolio(dir) {
 // admin build contains no portfolio pages
 function checkAdmin(dir) {
   const name = path.relative(root, dir);
-  for (const p of ['blog', 'how-it-works', 'account', 'sitemap.xml'])
+  for (const p of ['blog', 'how-it-works', 'account', 'pagefind', 'privacy', 'sitemap.xml'])
     if (existsSync(path.join(dir, p))) fails.push(`${name}/${p} exists in the admin build`);
 }
 

@@ -16,6 +16,7 @@
     "build:e2e:admin": "node scripts/build-e2e-admin.mjs",
     "e2e:admin": "npm run build:e2e:admin && playwright test --project=admin",
     "e2e:reduced": "playwright test --project=reduced-motion",
+    "test:empty-build": "node --test scripts/empty-build.check.mjs",
     "pii": "node scripts/check-pii.mjs && node scripts/check-admin-split.mjs",
     "images": "node scripts/export-images.mjs",
     "preview": "serve out -l 4321",

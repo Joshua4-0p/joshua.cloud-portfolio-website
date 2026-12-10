@@ -16,6 +16,6 @@ export default function sitemap(): MetadataRoute.Sitemap {
     { url: url('/blog/'), ...(modified.length > 0 && { lastModified: modified.sort().at(-1) }) },
     ...articles.map((a) => ({ url: url(`/blog/${a.slug}/`), lastModified: a.updatedAt ?? a.date })),
     ...series.map((s) => ({ url: url(`/blog/series/${s.slug}/`) })),
-    ...categories.map((c) => ({ url: url(`/blog/category/${c.slug}/`) })),
+    ...categories.filter((c) => articles.some((a) => a.categories.includes(c.slug))).map((c) => ({ url: url(`/blog/category/${c.slug}/`) })),
   ];
 }

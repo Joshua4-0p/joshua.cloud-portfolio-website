@@ -19,12 +19,14 @@ export async function generateMetadata({ params }: PageProps<'/blog/category/[sl
   const c = findCategory(slug);
   if (!c) return { title: 'Nothing here yet', robots: { index: false }, openGraph: null, twitter: null }; // the placeholder: no canonical, no OG
   const url = `/blog/category/${slug}/`;
+  const empty = !loadBlog().articles.some((a) => a.categories.includes(slug)); // thin page: keep out of the index
   const title = `${c.name} — Blog — ${profile.shortName}`;
   const description = `Articles by ${profile.name} on ${c.name}.`;
   return {
     title,
     description,
     alternates: { canonical: url },
+    ...(empty && { robots: { index: false } }),
     openGraph: { type: 'website', url, title, description, siteName: 'Joshua.Cloud', images: [{ url: '/og.png', width: 1200, height: 630 }] },
     twitter: { card: 'summary_large_image', title, description, images: ['/og.png'] },
   };

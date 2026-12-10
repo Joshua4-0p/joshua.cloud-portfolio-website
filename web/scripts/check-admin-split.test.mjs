@@ -7,15 +7,21 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 const script = path.join(import.meta.dirname, 'check-admin-split.mjs');
-const run = (files) => {
+const run = (files, target = '') => {
   const root = mkdtempSync(path.join(tmpdir(), 'split-'));
   for (const [f, s] of Object.entries(files)) {
     mkdirSync(path.dirname(path.join(root, f)), { recursive: true });
     writeFileSync(path.join(root, f), s);
   }
-  return spawnSync(process.execPath, [script], { env: { ...process.env, SPLIT_ROOT: root, SITE_TARGET: '' } }).status;
+  return spawnSync(process.execPath, [script], { env: { ...process.env, SPLIT_ROOT: root, SITE_TARGET: target } }).status;
 };
 
+test('pagefind/ or privacy/ in the admin build fails', () => {
+  const env = (f) => run(f, 'admin');
+  assert.equal(env({ 'out/pagefind/pagefind.js': 'x' }), 1);
+  assert.equal(env({ 'out/privacy/index.html': 'x' }), 1);
+  assert.equal(env({ 'out/edit/index.html': 'x' }), 0);
+});
 test('an article may say "Upload Markdown"', () => {
   assert.equal(run({ 'out/blog/post/index.html': 'Click Upload Markdown', 'out/blog/post/index.txt': 'Not authorised' }), 0);
 });
