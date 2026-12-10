@@ -100,6 +100,14 @@ export default function ArticleList() {
                 );
               })}
             </tbody>
+            <tfoot className="font-mono">
+              <tr className="border-t-2 border-copper/50">
+                <th scope="row" colSpan={4} className="py-4 pr-4 text-left font-normal text-ash">Total ({rows.length} {rows.length === 1 ? 'article' : 'articles'})</th>
+                {(['views', 'readers', 'likes', 'comments'] as const).map((k) => (
+                  <td key={k} className="py-4 pr-4 text-right text-copper-hi">{rows.reduce((n, a) => n + (a.stats?.[k] ?? 0), 0)}</td>
+                ))}
+              </tr>
+            </tfoot>
           </table>
         </div>
       )}

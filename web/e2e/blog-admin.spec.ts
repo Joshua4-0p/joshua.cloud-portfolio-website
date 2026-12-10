@@ -7,7 +7,7 @@ const zero = { views: 0, readers: 0, likes: 0, comments: 0 };
 const ARTICLES = [
   { id: 'd1', slug: '', status: 'draft', version: 1, draft: fields('Draft one'), updatedAt: '2026-12-01T10:00:00Z', stats: zero, hasUnpublishedChanges: false },
   { id: 'p1', slug: 'live-one', status: 'published', version: 3, draft: fields('Live one'), publishedAt: '2026-11-20T09:00:00Z', updatedAt: '2026-11-20T09:00:00Z', stats: { views: 120, readers: 80, likes: 7, comments: 3 }, hasUnpublishedChanges: false },
-  { id: 'p2', slug: 'edited-live', status: 'published', version: 5, draft: fields('Edited live', { seriesId: 's1', seriesPosition: 2 }), publishedAt: '2026-11-25T09:00:00Z', updatedAt: '2026-12-02T09:00:00Z', stats: zero, hasUnpublishedChanges: true },
+  { id: 'p2', slug: 'edited-live', status: 'published', version: 5, draft: fields('Edited live', { seriesId: 's1', seriesPosition: 2 }), publishedAt: '2026-11-25T09:00:00Z', updatedAt: '2026-12-02T09:00:00Z', stats: { views: 30, readers: 20, likes: 1, comments: 2 }, hasUnpublishedChanges: true },
   { id: 'u1', slug: 'withdrawn', status: 'unlisted', version: 4, draft: fields('Withdrawn'), publishedAt: '2026-10-01T09:00:00Z', updatedAt: '2026-11-01T09:00:00Z', stats: zero, hasUnpublishedChanges: false },
 ];
 
@@ -98,6 +98,20 @@ test('admin sees drafts and published tabs with badges', async ({ page }) => {
 
   expect(auth.length).toBeGreaterThan(0);
   for (const a of auth) expect(a).toMatch(/^Bearer /);
+});
+
+test('the article list totals views, readers, likes and comments in the table footer', async ({ page }) => {
+  await signInAs(page, ['admin']);
+  await mockApi(page);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Published (2)' }).click();
+  const total = page.getByRole('table').locator('tfoot').getByRole('row');
+  await expect(total.getByRole('rowheader')).toHaveText('Total (2 articles)');
+  await expect(total.getByRole('cell')).toHaveText(['150', '100', '8', '5']);
+  await page.getByRole('button', { name: 'Drafts (1)' }).click();
+  await expect(total.getByRole('rowheader')).toHaveText('Total (1 article)');
+  await expect(total.getByRole('cell')).toHaveText(['0', '0', '0', '0']);
+  await axeClean(page);
 });
 
 test('build status shows Building then Live', async ({ page }) => {

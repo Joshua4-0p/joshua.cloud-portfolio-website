@@ -43,6 +43,33 @@ describe('TalkingDrumStack', () => {
       LifecycleConfiguration: { Rules: [Match.objectLike({ ExpirationInDays: 7, Status: 'Enabled' })] },
     });
   });
+  it('canary script checks /blog/', () => {
+    const canary = Object.values(t.findResources('AWS::Synthetics::Canary'))[0] as any;
+    const script: string = canary.Properties.Code.Script;
+    expect(script).toContain('"https://example.com/blog/"');
+    expect(script).toMatch(/blog[\s\S]*status\(\) !== 200[\s\S]*includes\('Blog'\)/);
+    expect(script).toContain('The drum has a message for you'); // the home check stays
+  });
+  it('a failed Amplify build of main emails ops-alerts', () => {
+    const rules = Object.values(t.findResources('AWS::Events::Rule')) as any[];
+    expect(rules).toHaveLength(1);
+    const rule = rules[0].Properties;
+    expect(rule.EventPattern).toEqual({
+      source: ['aws.amplify'], 'detail-type': ['Amplify Deployment Status Change'],
+      detail: { appId: ['d2edrxdeaouf1j'], branchName: ['main'], jobStatus: ['FAILED'] },
+    });
+    const opsId = Object.entries(t.findResources('AWS::SNS::Topic')).find(([, r]: any) => r.Properties.TopicName === 'ops-alerts')![0];
+    expect(rule.Targets).toHaveLength(1);
+    expect(rule.Targets[0].Arn).toEqual({ Ref: opsId });
+    const tr = rule.Targets[0].InputTransformer;
+    expect(tr.InputPathsMap).toMatchObject({ 'detail-appId': '$.detail.appId', 'detail-branchName': '$.detail.branchName', 'detail-jobId': '$.detail.jobId' });
+    expect(tr.InputTemplate).toContain('https://console.aws.amazon.com/amplify/home?region=us-east-1#<detail-appId>/<detail-branchName>/<detail-jobId>');
+    // EventBridge may publish, and CloudWatch alarms still can now that the topic has a policy.
+    const stmts = (Object.values(t.findResources('AWS::SNS::TopicPolicy')) as any[])
+      .filter((p) => p.Properties.Topics.some((x: any) => x.Ref === opsId)).flatMap((p) => p.Properties.PolicyDocument.Statement);
+    expect(stmts).toContainEqual(expect.objectContaining({ Effect: 'Allow', Action: 'sns:Publish', Principal: { Service: 'events.amazonaws.com' } }));
+    expect(stmts).toContainEqual(expect.objectContaining({ Effect: 'Allow', Action: 'sns:Publish', Principal: { Service: 'cloudwatch.amazonaws.com' } }));
+  });
   it('three alarms to ops-alerts, notBreaching', () => {
     t.resourceCountIs('AWS::CloudWatch::Alarm', 3);
     t.hasResourceProperties('AWS::CloudWatch::Alarm', {

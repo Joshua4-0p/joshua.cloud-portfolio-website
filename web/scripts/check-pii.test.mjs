@@ -29,3 +29,14 @@ test('a title that is part of its own description still strips the whole descrip
   const b = blog([{ title: 'Notes', description: 'Notes on CGPA', slug: 'notes' }]);
   assert.equal(run({ '.blog/blog.json': b, 'out/index.html': '<h2>Notes</h2><p>Notes on CGPA</p>' }), 0);
 });
+
+test("a title with & and quotes on the home page passes in every form Next writes it (HTML, RSC, inline flight)", () => {
+  const title = 'Q&A: "CGPA" <myths>';
+  const b = blog([{ title, description: 'Short.', slug: 'qa' }]);
+  // How out/index.html carries a server-rendered title: escaped HTML, then the inline RSC flight chunk, which is
+  // JSON inside a JS string with & < > as \u00XX (seen in a real build).
+  const flight = JSON.stringify(`3:["$","a",null,{"href":"/blog/qa/","children":${JSON.stringify(title)}}]`)
+    .replace(/[&<>]/g, (c) => `\\u00${c.charCodeAt(0).toString(16)}`);
+  const html = `<a href="/blog/qa/">Q&amp;A: &quot;CGPA&quot; &lt;myths&gt;</a><script>self.__next_f.push([1,${flight}])</script>`;
+  assert.equal(run({ '.blog/blog.json': b, 'out/index.html': html, 'out/index.txt': `3:${JSON.stringify(title)}` }), 0);
+});

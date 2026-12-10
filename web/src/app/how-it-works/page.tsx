@@ -26,7 +26,7 @@ const services: [string, string, string][] = [
   ['Amazon DynamoDB', 'On-demand table holding the "rhythms have crossed the cloud" counter.', '~$0'],
   ['Amazon SNS', 'Topic drum-telegraph archives every phrase in SQS and emails me at most once a minute (a subscription filter policy); topic ops-alerts carries alarms.', '~$0'],
   ['Amazon SQS', 'Queue village-archive: the second subscriber, keeps every phrase for 4 days (encrypted).', '~$0'],
-  ['Amazon CloudWatch Synthetics', 'Hourly canary opens the live site and checks the drum hint is there.', '~$0.74'],
+  ['Amazon CloudWatch Synthetics', 'Hourly canary opens the live site and the blog, and checks the drum hint and the blog are there.', '~$0.74'],
   ['AWS Budgets', 'Monthly cost budget with alerts at $1 and $5.', '$0'],
 ];
 

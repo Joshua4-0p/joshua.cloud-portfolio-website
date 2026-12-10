@@ -42,3 +42,21 @@ test('hero tagline does not overlap the marquee at 1440x900', async ({ page }) =
   const m = (await page.getByTestId('marquee').boundingBox())!;
   expect(t.y + t.height).toBeLessThanOrEqual(m.y);
 });
+
+test('Writing links to internal blog articles', async ({ page }) => {
+  await page.goto('/');
+  const writing = page.getByRole('region', { name: 'Writing' });
+  const links = writing.getByRole('list').getByRole('link');
+  // The 3 newest fixture articles (the export is newest first), same tab, dated, labelled Blog.
+  await expect(links).toHaveCount(3);
+  expect(await links.evaluateAll((as) => as.map((a) => a.getAttribute('href')))).toEqual(['/blog/hello-cloud/', '/blog/cdk-from-zero-part-2/', '/blog/event-driven-notes/']);
+  for (const a of await links.all()) expect(await a.getAttribute('target')).toBeNull();
+  await expect(writing).not.toContainText('opens in a new tab');
+  await expect(links.first()).toContainText('Hello, Cloud');
+  await expect(links.first()).toContainText('5 Dec 2026 · Blog');
+  const elsewhere = page.getByRole('region', { name: 'Elsewhere' });
+  await expect(elsewhere.getByRole('link', { name: /blog/i })).toHaveAttribute('href', '/blog/');
+  await expect(elsewhere).toContainText('Earlier posts: dev.to/joshuaer');
+  await links.first().click();
+  await expect(page).toHaveURL(/\/blog\/hello-cloud\/$/);
+});

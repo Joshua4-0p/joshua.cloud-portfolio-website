@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures';
+import { profile } from '../src/content/site';
 
 test('how-it-works: heading, accessible diagram, services table', async ({ page }) => {
   await page.goto('/how-it-works/');
@@ -45,11 +46,30 @@ test('per-page canonical and social tags do not leak from the layout', async ({ 
   await expect(canonical(page)).toHaveAttribute('href', /\/how-it-works\/$/);
   expect(await meta(page, 'meta[property="og:url"]')).toMatch(/\/how-it-works\/$/);
   const t = await meta(page, 'meta[name="twitter:title"]');
-  if (t) expect(t).not.toBe(homeTwitter);
+  expect(t).toBeTruthy();
+  expect(t).not.toBe(homeTwitter);
 
   await page.goto('/nope/');
   const links = await canonical(page).evaluateAll((els) => els.map((e) => e.getAttribute('href')));
   for (const h of links) expect(h).not.toMatch(/^https?:\/\/[^/]+\/?$/);
+});
+
+test('privacy page lists what is stored', async ({ page, request }) => {
+  await page.goto('/');
+  const href = await page.getByRole('contentinfo').getByRole('link', { name: 'Privacy' }).getAttribute('href');
+  expect(href).toBe('/privacy/');
+  await expect(page.getByRole('contentinfo').getByRole('link', { name: 'Blog' })).toHaveAttribute('href', '/blog/');
+  expect((await request.get(href!)).status()).toBe(200);
+
+  await page.goto('/privacy/');
+  await expect(page.locator('h1')).toContainText('Privacy');
+  await expect(canonical(page)).toHaveAttribute('href', /\/privacy\/$/);
+  expect(await meta(page, 'meta[name="description"]')).toBeTruthy();
+  const main = page.locator('main');
+  for (const word of ['Google', 'email', 'comments', 'subscriptions', 'delete', 'blog.visitor', 'SHA-256', '30 minutes', 'us-east-1', 'Last updated'])
+    await expect(main).toContainText(word);
+  await expect(main.getByRole('link', { name: profile.email }).first()).toHaveAttribute('href', `mailto:${profile.email}`);
+  await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
 });
 
 test('/account/ signed out offers Sign in, is noindex and self-canonical; robots.txt names no admin path', async ({ page, request }) => {

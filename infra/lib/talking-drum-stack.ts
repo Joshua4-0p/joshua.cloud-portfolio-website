@@ -11,6 +11,9 @@ import * as synthetics from 'aws-cdk-lib/aws-synthetics';
 import * as cw from 'aws-cdk-lib/aws-cloudwatch';
 import * as cwActions from 'aws-cdk-lib/aws-cloudwatch-actions';
 import * as budgets from 'aws-cdk-lib/aws-budgets';
+import * as events from 'aws-cdk-lib/aws-events';
+import * as targets from 'aws-cdk-lib/aws-events-targets';
+import * as iam from 'aws-cdk-lib/aws-iam';
 import * as apigw from 'aws-cdk-lib/aws-apigatewayv2';
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 
@@ -21,6 +24,7 @@ export class TalkingDrumStack extends cdk.Stack {
     if (!siteUrl) throw new Error('pass -c siteUrl=https://...');
     const opsEmail = this.node.tryGetContext('opsEmail');
     if (!opsEmail) throw new Error('pass -c opsEmail=<ops alert email>');
+    const amplifyAppId: string = this.node.tryGetContext('amplifyAppId') ?? 'd2edrxdeaouf1j'; // the portfolio app (as in BlogStack)
     const budgetEmail = this.node.tryGetContext('budgetEmail');
     if (!budgetEmail) throw new Error('pass -c budgetEmail=<budget alert email>');
 
@@ -95,6 +99,9 @@ exports.handler = async () => {
   if (!res || res.status() !== 200) throw new Error('unexpected status ' + (res && res.status()));
   const html = await page.content();
   if (!html.includes('The drum has a message for you')) throw new Error('marker text missing');
+  const blog = await page.goto(${JSON.stringify(`${siteUrl.replace(/\/$/, '')}/blog/`)}, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  if (!blog || blog.status() !== 200) throw new Error('blog: unexpected status ' + (blog && blog.status()));
+  if (!(await page.content()).includes('Blog')) throw new Error('blog: marker text missing');
 };`),
       }),
       artifactsBucketLifecycleRules: [{ expiration: cdk.Duration.days(7) }],
@@ -118,6 +125,30 @@ exports.handler = async () => {
         comparisonOperator: cw.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
         treatMissingData: cw.TreatMissingData.NOT_BREACHING,
       }).addAlarmAction(alarmAction);
+
+    // A failed Amplify build of the portfolio's main branch (e.g. GET /blog/export failed) emails ops-alerts.
+    const ev = (p: string) => events.EventField.fromPath(`$.detail.${p}`);
+    new events.Rule(this, 'AmplifyBuildFailed', {
+      description: 'Amplify build of the portfolio main branch failed',
+      eventPattern: {
+        source: ['aws.amplify'],
+        detailType: ['Amplify Deployment Status Change'],
+        detail: { appId: [amplifyAppId], branchName: ['main'], jobStatus: ['FAILED'] },
+      },
+      targets: [new targets.SnsTopic(ops, {
+        message: events.RuleTargetInput.fromText(
+          `Amplify build FAILED for app ${ev('appId')}, branch ${ev('branchName')}, job ${ev('jobId')}. The previous version of the site stays live. ` +
+          `Details: https://console.aws.amazon.com/amplify/home?region=us-east-1#${ev('appId')}/${ev('branchName')}/${ev('jobId')}`),
+      })],
+    });
+    // The SnsTopic target gives the topic a resource policy (EventBridge may publish), which replaces SNS's default
+    // policy: allow CloudWatch alarms (here and in BlogStack) to keep publishing.
+    ops.addToResourcePolicy(new iam.PolicyStatement({
+      actions: ['sns:Publish'],
+      principals: [new iam.ServicePrincipal('cloudwatch.amazonaws.com')],
+      resources: [ops.topicArn],
+      conditions: { StringEquals: { 'aws:SourceAccount': this.account } },
+    }));
 
     const budgetSub = [{ subscriptionType: 'EMAIL', address: budgetEmail }];
     const notif = (notificationType: string, threshold: number) => ({

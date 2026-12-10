@@ -1,4 +1,6 @@
 import { community, talks, writing, photos, profile } from '@/content/site';
+import Link from 'next/link';
+import { formatDate, loadBlog } from '@/lib/blog/data';
 
 export function Timeline({ items }: { items: { org: string; role: string; period: string; summary: string }[] }) {
   return (
@@ -22,6 +24,12 @@ const Label = ({ children, id }: { children: React.ReactNode; id?: string }) => 
 );
 
 export default function Community() {
+  // The 3 newest published articles (read at build time; the export is newest first). Until the first one is
+  // published, the dev.to posts stand in.
+  const latest = loadBlog().articles.slice(0, 3);
+  const items = latest.length
+    ? latest.map((a) => ({ href: `/blog/${a.slug}/`, title: a.title, date: formatDate(a.date), external: false }))
+    : writing.map((w) => ({ ...w, external: true }));
   return (
     <section id="community" aria-labelledby="community-title" className="px-5 pb-24 pt-8 md:px-10 md:pb-36">
       <div className="mx-auto max-w-[1600px]">
@@ -86,31 +94,33 @@ export default function Community() {
         </div>
 
         <div className="mt-20 grid gap-10 md:grid-cols-12">
-          <div className="md:col-span-8">
-            <Label>WRITING</Label>
+          <section aria-labelledby="writing-title" className="md:col-span-8">
+            <Label id="writing-title">WRITING</Label>
             <ul className="border-t rule">
-              {writing.map((w) => (
+              {items.map((w) => (
                 <li key={w.href} className="border-b rule">
-                  <a href={w.href} target="_blank" rel="noopener noreferrer" className="group flex items-start justify-between gap-6 py-5 transition-colors hover:text-copper-hi">
+                  <Link href={w.href} {...(w.external && { target: '_blank', rel: 'noopener noreferrer' })} className="group flex items-start justify-between gap-6 py-5 transition-colors hover:text-copper-hi">
                     <span>
                       <span className="block text-lg leading-snug">{w.title}</span>
-                      <span className="mt-1 block font-mono text-xs text-ash">{w.date} · dev.to</span>
+                      <span className="mt-1 block font-mono text-xs text-ash">{w.date} · {w.external ? 'dev.to' : 'Blog'}</span>
                     </span>
-                    <span aria-hidden="true" className="text-xl text-copper">↗</span>
-                    <span className="sr-only">(opens in a new tab)</span>
-                  </a>
+                    <span aria-hidden="true" className="text-xl text-copper">{w.external ? '↗' : '→'}</span>
+                    {w.external && <span className="sr-only">(opens in a new tab)</span>}
+                  </Link>
                 </li>
               ))}
             </ul>
-          </div>
-          <div className="md:col-span-4">
-            <Label>ELSEWHERE</Label>
+          </section>
+          <section aria-labelledby="elsewhere-title" className="md:col-span-4">
+            <Label id="elsewhere-title">ELSEWHERE</Label>
             <p className="text-[15px] leading-relaxed text-bone/80">
-              Blog: <a className="underline decoration-copper underline-offset-4 hover:text-copper-hi" href={profile.links.devto}>dev.to/joshuaer</a>
+              Blog: <Link className="underline decoration-copper underline-offset-4 hover:text-copper-hi" href="/blog/">joshua.cloud/blog</Link>
+              <br />
+              Earlier posts: <a className="underline decoration-copper underline-offset-4 hover:text-copper-hi" href={profile.links.devto}>dev.to/joshuaer</a>
               <br />
               AWS Builder Center: <span className="font-mono">{profile.builderCenterHandle}</span>
             </p>
-          </div>
+          </section>
         </div>
       </div>
     </section>

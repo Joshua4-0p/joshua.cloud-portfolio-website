@@ -201,7 +201,7 @@ test('rss.xml parses with the fixture items', async ({ page }) => {
 test('sitemap lists articles and not __empty__', async ({ page }) => {
   const xml = await (await page.request.get('/sitemap.xml')).text();
   const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
-  const want = ['/', '/how-it-works/', '/blog/', ...blog.articles.map((a) => `/blog/${a.slug}/`), '/blog/series/cdk-from-zero/',
+  const want = ['/', '/how-it-works/', '/privacy/', '/blog/', ...blog.articles.map((a) => `/blog/${a.slug}/`), '/blog/series/cdk-from-zero/',
     ...blog.categories.map((c) => `/blog/category/${c.slug}/`)].map((p) => `${SITE_URL}${p}`);
   expect(locs.sort()).toEqual(want.sort());
   expect(xml).not.toContain('__empty__');
