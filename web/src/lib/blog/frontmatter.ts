@@ -1,6 +1,6 @@
 // `.md` upload: YAML front matter + Markdown → article fields. A parser, not AI; nothing here publishes.
 import { parse } from 'yaml';
-import { countWords, imageKinds, LIMITS } from './rules';
+import { countWords, FENCE, imageKinds, LIMITS } from './rules';
 import type { ArticleFields } from './types';
 
 export interface ParsedMarkdown {
@@ -13,7 +13,6 @@ export interface ParsedMarkdown {
 }
 
 const WEB = /^https?:\/\//i;
-const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 const DASHES = /^---[ \t]*$/; // only an unindented `---` opens or closes front matter
 const H1 = /^ {0,3}#[ \t]+(.*)$/;
 /** yaml's duplicate-key check is quadratic: bigger front matter is skipped, not parsed. */

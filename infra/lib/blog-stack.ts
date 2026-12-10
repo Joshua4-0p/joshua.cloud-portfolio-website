@@ -9,6 +9,9 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as apigw from 'aws-cdk-lib/aws-apigatewayv2';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as logs from 'aws-cdk-lib/aws-logs';
+import * as sns from 'aws-cdk-lib/aws-sns';
+import * as cw from 'aws-cdk-lib/aws-cloudwatch';
+import * as cwActions from 'aws-cdk-lib/aws-cloudwatch-actions';
 import { NodejsFunction } from 'aws-cdk-lib/aws-lambda-nodejs';
 import { HttpJwtAuthorizer } from 'aws-cdk-lib/aws-apigatewayv2-authorizers';
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
@@ -176,6 +179,22 @@ export class BlogStack extends cdk.Stack {
     const siteStage = this.api.defaultStage!.node.defaultChild as apigw.CfnStage;
     siteStage.routeSettings = { 'GET /blog/export': { ThrottlingRateLimit: 1, ThrottlingBurstLimit: 2 } };
     for (const r of publicRoutes) siteStage.node.addDependency(r);
+
+    // Monitoring (design §10): any Lambda error or API 5xx in 5 minutes emails the owner via TalkingDrumStack's topic.
+    const alarmAction = new cwActions.SnsAction(sns.Topic.fromTopicArn(this, 'Ops', cdk.Fn.importValue('OpsAlertsArn')));
+    const alarms: [string, cw.Metric][] = [
+      ['BlogAdminErrors', adminFn.metricErrors({ period: cdk.Duration.minutes(5) })],
+      ['BlogPublicErrors', publicFn.metricErrors({ period: cdk.Duration.minutes(5) })],
+      ['BlogAdminApi5xx', this.adminApi.metricServerError({ period: cdk.Duration.minutes(5) })],
+      ['BlogApi5xx', this.api.metricServerError({ period: cdk.Duration.minutes(5) })],
+    ];
+    for (const [id, metric] of alarms) {
+      metric.createAlarm(this, id, {
+        threshold: 1, evaluationPeriods: 1,
+        comparisonOperator: cw.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+        treatMissingData: cw.TreatMissingData.NOT_BREACHING,
+      }).addAlarmAction(alarmAction);
+    }
 
     new cdk.CfnOutput(this, 'BlogApiUrl', { value: this.api.apiEndpoint });
     new cdk.CfnOutput(this, 'AdminApiUrl', { value: this.adminApi.apiEndpoint });

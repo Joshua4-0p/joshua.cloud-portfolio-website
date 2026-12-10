@@ -198,7 +198,7 @@ describe('createAutosave', () => {
     expect(save).toHaveBeenCalledTimes(3);
   });
 
-  it('400/404/413 are permanent: error with the code, no retry; the next change tries again', async () => {
+  it('400/404/413 are permanent: failed (not error) with the code, no retry; the next change tries again', async () => {
     const save = vi.fn(async (_f: string, v: number): Promise<SaveResult> => ok(v + 1));
     save.mockResolvedValueOnce({ ok: false, status: 413, error: 'invalid' });
     const { a, storage } = setup(save);
@@ -206,8 +206,8 @@ describe('createAutosave', () => {
     a.onStatus(info);
     a.change('huge');
     await tick(1500);
-    expect(a.status()).toBe('error');
-    expect(info).toHaveBeenLastCalledWith('error', { error: 'invalid' });
+    expect(a.status()).toBe('failed');
+    expect(info).toHaveBeenLastCalledWith('failed', { error: 'invalid' });
     await tick(60_000);
     expect(save).toHaveBeenCalledTimes(1);
     expect(storage.m.has(KEY)).toBe(true);

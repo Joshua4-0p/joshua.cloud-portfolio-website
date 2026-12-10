@@ -43,7 +43,8 @@ test('uploading a .md creates a draft and does not publish', async ({ page }) =>
 
 test('copy to my storage rewrites remote image URLs', async ({ page }) => {
   const db = await backend(page, [art('a1', {
-    body: '![a](https://example.org/a.png)\n![b](https://example.org/broken.png)\n![a again](https://example.org/a.png "t")\n![local](./pic.png)',
+    // Image syntax inside code is a sample: no offer, no picker, never rewritten.
+    body: '![a](https://example.org/a.png)\n![b](https://example.org/broken.png)\n![a again](https://example.org/a.png "t")\n```\n![a](https://example.org/a.png)\n```\n`![c](./code.png)` ![local](./pic.png)',
     coverImage: 'https://example.org/cover.png',
   })]);
   await page.goto('/edit/?id=a1');
@@ -54,14 +55,15 @@ test('copy to my storage rewrites remote image URLs', async ({ page }) => {
   await expect(page.getByRole('status').filter({ hasText: 'https://example.org/broken.png' })).toBeVisible();
   const imported = db.bodies.filter((b) => b.call === 'POST /admin/images/import').map((b) => b.body.url).sort();
   expect(imported).toEqual(['https://example.org/a.png', 'https://example.org/broken.png', 'https://example.org/cover.png']);
-  await expect(body(page)).toHaveValue(/^!\[a\]\(https:\/\/media\.example\.com\/articles\/a1\/imp\d\.webp\)\n!\[b\]\(https:\/\/example\.org\/broken\.png\)\n!\[a again\]\(https:\/\/media\.example\.com\/articles\/a1\/imp\d\.webp "t"\)/);
+  await expect(body(page)).toHaveValue(/^!\[a\]\(https:\/\/media\.example\.com\/articles\/a1\/imp\d\.webp\)\n!\[b\]\(https:\/\/example\.org\/broken\.png\)\n!\[a again\]\(https:\/\/media\.example\.com\/articles\/a1\/imp\d\.webp "t"\)\n```\n!\[a\]\(https:\/\/example\.org\/a\.png\)\n```\n`!\[c\]\(\.\/code\.png\)` /);
   await expect(page.getByRole('img', { name: 'Cover' })).toHaveAttribute('src', /^https:\/\/media\.example\.com\/articles\/a1\/imp\d\.webp$/);
 
-  // A local path gets its own picker.
+  // A local path gets its own picker; the one in code does not.
+  await expect(page.getByRole('button', { name: /Upload this image/ })).toHaveCount(1);
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: 'Upload this image: ./pic.png' }).click();
   await (await chooser).setFiles({ name: 'pic.png', mimeType: 'image/png', buffer: PNG });
-  await expect(body(page)).toHaveValue(/!\[local\]\(https:\/\/media\.example\.com\/articles\/a1\/img1\.webp\)$/);
+  await expect(body(page)).toHaveValue(/`!\[c\]\(\.\/code\.png\)` !\[local\]\(https:\/\/media\.example\.com\/articles\/a1\/img1\.webp\)$/);
   await expect(page.getByRole('button', { name: /Upload this image/ })).toHaveCount(0);
   // Through edit(): autosave sends the rewritten body.
   await expect.poll(() => db.articles.get('a1')!.draft.body).toContain('articles/a1/img1.webp');

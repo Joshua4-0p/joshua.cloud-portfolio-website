@@ -8,6 +8,7 @@ export default function RestorePrompt({ local, older, onRestore, onDiscard }: { 
   return (
     <section aria-labelledby={id} className="mt-6 rounded border border-copper p-4">
       <h2 id={id} className="font-medium text-copper-hi">Restore unsaved changes from this device?</h2>
+      <p className="mt-2 text-sm">The editor is paused until you choose.</p>
       {older && <p className="mt-2 text-sm">These changes were made on an older version; a newer one was saved since.</p>}
       <p className="mt-2 text-sm">{local.fields.title || 'Untitled'}</p>
       <pre tabIndex={0} aria-label="Unsaved text on this device"

@@ -7,7 +7,7 @@ import {
 } from '@aws-sdk/lib-dynamodb';
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
 import { AmplifyClient, StartJobCommand, ListJobsCommand } from '@aws-sdk/client-amplify';
-import { makeAdminHandler } from './admin';
+import { cleanFields, makeAdminHandler } from './admin';
 import { ADMIN_ROUTES } from './admin-routes';
 import { validateForPublish } from '../../../web/src/lib/blog/rules';
 
@@ -363,6 +363,16 @@ describe('draft body cap', () => {
     expect(r.body).toEqual({ error: 'invalid' });
     expect(ddbMock.calls()).toHaveLength(0);
   });
+  it.each([
+    ['title over 150 characters', { title: 'x'.repeat(151) }],
+    ['description over 2,000 characters', { description: 'x'.repeat(2001) }],
+  ])('rejects a draft %s with 400', async (_, over) => {
+    const r = await call('PUT /admin/articles/{id}', { params: { id: 'a1' }, headers: { 'if-match': '3' }, body: { fields: { ...fields, ...over } } });
+    expect(r.status).toBe(400);
+    expect(ddbMock.calls()).toHaveLength(0);
+  });
+  it('accepts a title and description exactly at the caps', () =>
+    expect(cleanFields({ ...fields, title: 'x'.repeat(150), description: 'x'.repeat(2000) }, false)).not.toBeNull());
 });
 
 describe('images', () => {

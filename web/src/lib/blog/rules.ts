@@ -2,7 +2,7 @@
 import type { ArticleFields } from './types';
 
 export const LIMITS = {
-  titleChars: 150, descriptionWords: 150, bodyBytes: 200_000, tags: 4, categoriesMin: 1, categoriesMax: 3,
+  titleChars: 150, descriptionWords: 150, descriptionChars: 2000, bodyBytes: 200_000, tags: 4, categoriesMin: 1, categoriesMax: 3,
   commentChars: 2000, profileChars: 120, imageBytes: 5_000_000, commentDepth: 3,
 } as const;
 export const TAG_RE = /^[a-z0-9-]{1,30}$/;
@@ -14,9 +14,43 @@ export const slugify = (title: string): string =>
 export const countWords = (s: string): number => s.trim().split(/\s+/).filter(Boolean).length;
 export const readingMinutes = (md: string): number => Math.max(1, Math.round(countWords(md) / 230));
 
-/** A Markdown image: group 1 is `![alt](` (with an optional `<`), group 2 the URL. */
-export const IMAGE_RE = /(!\[[^\]]*\]\(\s*<?)([^)\s>]+)/g;
-export const imageUrls = (md: string): string[] => [...md.matchAll(IMAGE_RE)].map(m => m[2]);
+/** A code fence line: up to 3 spaces, then 3+ backticks or tildes. Closed by the same character, at least as long. */
+export const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+/** An inline code span on one line: a backtick run closed by a run of exactly the same length. */
+const CODE_SPAN = /(?<!`)(`+)(?!`)(.*?[^`])\1(?!`)/g;
+const blank = (s: string) => s.replace(/[^\n]/g, ' ');
+
+/** Fenced blocks and inline code spans → spaces of the same length, so offsets into `md` stay valid.
+ * ponytail: line-based; a code span split across lines and indented code blocks are not masked. */
+export function maskCode(md: string): string {
+  let fence = '';
+  return md.split('\n').map((line) => {
+    const f = FENCE.exec(line)?.[1];
+    if (f) { if (!fence) fence = f; else if (f[0] === fence[0] && f.length >= fence.length) fence = ''; }
+    return f || fence ? blank(line) : line.replace(CODE_SPAN, blank);
+  }).join('\n');
+}
+
+// Alt text: escapes, and brackets balanced up to three levels deep (deeper nesting is a ceiling, not a bypass the CSP misses).
+const ALT = String.raw`(?:\\.|[^\\\[\]]|\[(?:\\.|[^\\\[\]]|\[(?:\\.|[^\\\[\]])*\])*\])*`;
+/** `![alt](url`: group 1 is everything before the URL (with an optional `<`), group 2 the URL. */
+const IMAGE_RE = new RegExp(String.raw`(!\[${ALT}\]\(\s*<?)([^)\s>]+)`, 'g');
+/** `![alt][ref]`, `![alt][]`, `![alt]`: group 2 the reference, else group 1 the alt is the reference. */
+const REF_IMAGE_RE = new RegExp(String.raw`!\[(${ALT})\](?!\()(?:\[([^\]]*)\])?`, 'g');
+/** `[ref]: url` (the URL may be on the next line). */
+const REF_DEF_RE = /^ {0,3}\[([^\]]+)\]:[ \t]*(?:\r?\n[ \t]*)?<?([^\s>]+)/gm;
+const label = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
+
+/** Every image URL in a body outside code, with its offsets: inline images and the definitions image references use. */
+export function imageMatches(md: string): { url: string; start: number; end: number }[] {
+  const text = maskCode(md);
+  const at = (url: string, end: number) => ({ url, start: end - url.length, end });
+  const out = [...text.matchAll(IMAGE_RE)].map((m) => at(m[2], m.index + m[0].length));
+  const refs = new Set([...text.matchAll(REF_IMAGE_RE)].map((m) => label(m[2] || m[1])));
+  for (const m of text.matchAll(REF_DEF_RE)) if (refs.has(label(m[1]))) out.push(at(m[2], m.index + m[0].length));
+  return out.sort((a, b) => a.start - b.start);
+}
+export const imageUrls = (md: string): string[] => imageMatches(md).map((m) => m.url);
 
 /** Image URLs in a body: web addresses, and local paths that need an upload (no scheme; `C:\x.png` counts as local). */
 export function imageKinds(md: string): { webImages: string[]; localImages: string[] } {

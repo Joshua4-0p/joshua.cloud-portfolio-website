@@ -206,6 +206,27 @@ describe('BlogStack', { timeout: 30_000 }, () => { // each new BlogStack bundles
     for (const a of actions) expect(a).toMatch(/^dynamodb:(BatchGetItem|GetItem|Query|Scan|ConditionCheckItem|DescribeTable|GetRecords|GetShardIterator)$/);
   });
 
+  it('alarms (design §10): Errors >= 1 in 5 min on both blog Lambdas, 5xx >= 1 in 5 min on both APIs, to OpsAlerts', () => {
+    const alarms = Object.values(t.findResources('AWS::CloudWatch::Alarm')).map((a: any) => a.Properties);
+    expect(alarms).toHaveLength(4);
+    const ref = (prefix: string) => (v: any) => JSON.stringify(v).includes(prefix);
+    const lambdas = Object.keys(t.findResources('AWS::Lambda::Function'));
+    const apiIds = Object.keys(apis());
+    const watched = alarms.map((a) => {
+      expect(a).toMatchObject({
+        Period: 300, EvaluationPeriods: 1, Threshold: 1, ComparisonOperator: 'GreaterThanOrEqualToThreshold',
+        TreatMissingData: 'notBreaching', AlarmActions: [{ 'Fn::ImportValue': 'OpsAlertsArn' }],
+      });
+      return `${a.Namespace} ${a.MetricName} ${[...lambdas, ...apiIds].find((id) => ref(id)(a.Dimensions))}`;
+    });
+    expect(watched.sort()).toEqual([
+      `AWS/ApiGateway 5xx ${apiIds.find((id) => id.startsWith('BlogAdminApi'))}`,
+      `AWS/ApiGateway 5xx ${apiIds.find((id) => id.startsWith('BlogApi'))}`,
+      `AWS/Lambda Errors ${lambdas.find((id) => id.startsWith('BlogAdminFn'))}`,
+      `AWS/Lambda Errors ${lambdas.find((id) => id.startsWith('BlogPublicFn'))}`,
+    ].sort());
+  });
+
   it('adminUrl is required', () => {
     expect(() => new BlogStack(new App({ context: { siteUrl: 'https://example.com' } }), 'X', { env })).toThrow(/adminUrl/);
   });

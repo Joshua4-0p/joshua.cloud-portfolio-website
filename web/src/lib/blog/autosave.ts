@@ -2,7 +2,8 @@
 // Saves run one at a time through `queue`, so two PUTs never carry the same If-Match; `version` is owned here.
 import type { AdminArticle } from './types';
 
-export type SaveStatus = 'saved' | 'dirty' | 'saving' | 'offline' | 'error' | 'conflict';
+/** 'error' is retried on a timer; 'failed' (400/404/413) is not: the next change tries again. */
+export type SaveStatus = 'saved' | 'dirty' | 'saving' | 'offline' | 'error' | 'failed' | 'conflict';
 export type SaveResult = { ok: true; version: number; savedAt: string } | { ok: false; status: number; error?: string; current?: AdminArticle };
 export type SaveInfo = { savedAt?: string; current?: AdminArticle; error?: string };
 export type Autosave<T> = ReturnType<typeof createAutosave<T>>;
@@ -48,7 +49,7 @@ export function createAutosave<T>(o: {
 
   function fail(code: number, error?: string) {
     clearTimers(); // typing timers too, so the backoff really is 2/4/8 s
-    if (PERMANENT.includes(code)) return set('error', { error });
+    if (PERMANENT.includes(code)) return set('failed', { error });
     set(code === 0 || !isOnline() ? 'offline' : 'error');
     retry = setTimeout(flush, Math.min(2000 * 2 ** attempts++, 30_000));
   }

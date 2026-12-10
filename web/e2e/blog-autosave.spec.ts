@@ -107,30 +107,64 @@ const seed = (page: Page, key: string, copy: object) =>
   page.addInitScript(([k, v]) => { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.setItem(k, v); } }, [key, JSON.stringify(copy)]);
 const stored = (page: Page, key = 'blog.draft.a1') => page.evaluate((k) => localStorage.getItem(k), key);
 
-test('restore is offered by content and version, not the device clock; Discard keeps newer typing', async ({ page }) => {
+test('restore is offered by content and version, not the device clock; nothing is editable until the owner chooses', async ({ page }) => {
   await backend(page, [art('a1', READY, { version: 3 })]);
   // made on version 1, with a device clock far behind the server
   await seed(page, 'blog.draft.a1', { fields: { fields: { ...READY, tags: [], body: 'Offline words.' }, originallyPublishedAt: '' }, at: 0, version: 1 });
-  await open(page);
+  await page.goto('/edit/?id=a1');
   const prompt = page.getByRole('region', { name: 'Restore unsaved changes from this device?' });
   await expect(prompt).toContainText('Offline words.');
   await expect(prompt).toContainText('made on an older version');
-  await body(page).fill('Typed before choosing.');
+  // Typing cannot overwrite the offered copy, so a reload offers it again.
+  await expect(body(page)).toBeDisabled();
+  await expect(page.getByRole('textbox', { name: 'Title' })).toBeDisabled();
+  await axeClean(page);
+  await page.reload();
+  await expect(prompt).toContainText('Offline words.');
   await prompt.getByRole('button', { name: 'Discard' }).click();
   await expect(prompt).toHaveCount(0);
-  expect(JSON.parse((await stored(page))!).fields.fields.body).toBe('Typed before choosing.'); // not deleted while unsaved
-  await expect(indicator(page)).toHaveText(SAVED);
+  await expect(body(page)).toBeEditable();
+  await expect(body(page)).toHaveValue(READY.body);
   expect(await stored(page)).toBeNull();
 });
 
 test('Discard right away removes the device copy', async ({ page }) => {
   await backend(page, [art('a1', READY)]);
   await seed(page, 'blog.draft.a1', { fields: { fields: { ...READY, tags: [], body: 'Old idea.' }, originallyPublishedAt: '' }, at: 0, version: 1 });
-  await open(page);
+  await page.goto('/edit/?id=a1');
   const prompt = page.getByRole('region', { name: 'Restore unsaved changes from this device?' });
   await expect(prompt).not.toContainText('older version');
   await prompt.getByRole('button', { name: 'Discard' }).click();
   expect(await stored(page)).toBeNull();
+});
+
+test('a save the server refuses says the text is kept on this device, without promising a retry', async ({ page }) => {
+  await backend(page, [art('a1', READY)]);
+  await page.route(API, (r) => (r.request().method() === 'PUT' ? r.fulfill({ status: 413, json: { error: 'invalid' } }) : r.fallback()));
+  await open(page);
+  await body(page).fill('Too big for the server.');
+  await expect(indicator(page)).toHaveText('Save failed — kept on this device');
+  expect(JSON.parse((await stored(page))!).fields.fields.body).toBe('Too big for the server.');
+});
+
+test('Save draft says "Draft saved." only when everything is saved', async ({ page }) => {
+  await backend(page, [art('a1', READY)]);
+  let release = () => {};
+  const gate = new Promise<void>((r) => { release = r; });
+  await page.route(API, async (r) => { if (r.request().method() === 'PUT') await gate; return r.fallback(); });
+  await page.clock.install();
+  await open(page);
+  await page.clock.pauseAt(Date.now() + 60_000); // no autosave timer fires unless the test says so
+  await body(page).fill('First.');
+  await page.getByRole('button', { name: 'Save draft' }).click(); // its PUT waits at the gate
+  await body(page).fill('First, then more.');
+  release();
+  const toast = page.getByRole('status').filter({ hasText: 'Draft saved' });
+  await expect(toast).toHaveText('Draft saved; saving your latest changes…');
+  await page.clock.runFor(1500); // the autosave pause
+  await expect(indicator(page)).toHaveText(SAVED);
+  await page.getByRole('button', { name: 'Save draft' }).click();
+  await expect(toast).toHaveText('Draft saved.');
 });
 
 test('a new article typed while its creation fails is kept on the device, retried once at a time, and restorable', async ({ page }) => {

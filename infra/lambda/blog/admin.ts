@@ -66,6 +66,7 @@ export function cleanFields(x: unknown, partial: boolean): ArticleFields | null 
   const { title, description, body, categories, tags, coverImage, seriesId, seriesPosition } = f;
   if (!isStr(title) || !isStr(description) || !isStr(body) || !isStrArr(categories) || !isStrArr(tags)) return null;
   if (Buffer.byteLength(body) > LIMITS.bodyBytes) return null; // else autosave dies on DynamoDB's item size limit
+  if (title.length > LIMITS.titleChars || description.length > LIMITS.descriptionChars) return null;
   const out: ArticleFields = { title, description, body, categories, tags };
   if (coverImage != null && coverImage !== '') { if (!isStr(coverImage)) return null; out.coverImage = coverImage; }
   if (seriesId != null && seriesId !== '') { if (!isStr(seriesId)) return null; out.seriesId = seriesId; }

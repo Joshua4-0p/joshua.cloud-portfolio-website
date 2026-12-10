@@ -66,7 +66,7 @@ describe('drum handler', () => {
   it('rejects an oversized base64 body before decoding it', async () => {
     const spy = vi.spyOn(Buffer, 'from');
     const r = await handler(ev('POST', '/drum', 'A'.repeat(401), true)) as any;
-    const decoded = spy.mock.calls.some((c) => c[1] === 'base64');
+    const decoded = spy.mock.calls.some((c) => (c as unknown[])[1] === 'base64');
     spy.mockRestore();
     expect(r.statusCode).toBe(400);
     expect(decoded).toBe(false);

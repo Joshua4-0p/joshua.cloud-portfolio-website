@@ -4,7 +4,7 @@ import { adminPost, blogApi } from '@/lib/blog/api';
 import { createAutosave, readLocal, removeLocal, writeLocal, type Autosave, type SaveResult, type SaveStatus } from '@/lib/blog/autosave';
 import { uploadImage } from '@/lib/blog/images';
 import { renderArticle } from '@/lib/blog/markdown';
-import { countWords, IMAGE_RE, imageKinds, isMediaUrl, LIMITS } from '@/lib/blog/rules';
+import { countWords, imageKinds, imageMatches, isMediaUrl, LIMITS } from '@/lib/blog/rules';
 import { applyFormat, insertAt, type Edit, type Format } from '@/lib/blog/toolbar';
 import type { AdminArticle, ArticleFields } from '@/lib/blog/types';
 import ArticleBody from '@/components/blog/ArticleBody';
@@ -166,7 +166,8 @@ export default function Editor({ id: openId, onCreate }: { id: string | null; on
 
   /**
    * "Save draft" and the save before publishing: the same queue as autosave, so two PUTs never race.
-   * Typing during the flush leaves 'dirty': fine for Save draft; publishing flushes again (bounded) and needs 'saved'.
+   * Typing during the flush leaves 'dirty': fine for Save draft (which then says so itself and returns false, so the
+   * caller adds no "Draft saved."); publishing flushes again (bounded) and needs 'saved'.
    */
   async function save(forPublish = false): Promise<boolean> {
     const a = auto.current;
@@ -174,10 +175,12 @@ export default function Editor({ id: openId, onCreate }: { id: string | null; on
     await a.flush();
     for (let i = 0; forPublish && i < 3 && (a.status() === 'dirty' || a.status() === 'saving'); i++) await a.flush();
     const s = a.status();
-    if (s === 'saved' || (!forPublish && s === 'dirty')) return true;
-    if (s === 'conflict') setConflict((c) => c && { ...c, open: true });
+    if (s === 'saved') return true;
+    if (!forPublish && s === 'dirty') toast('Draft saved; saving your latest changes…');
+    else if (s === 'conflict') setConflict((c) => c && { ...c, open: true });
     else toast(forPublish && s === 'dirty' ? 'Still saving your latest changes. Try again in a moment.'
-      : 'Could not save the draft. It is kept on this device and saving retries automatically.', true);
+      : s === 'failed' ? 'Could not save the draft. It is kept on this device.'
+        : 'Could not save the draft. It is kept on this device and saving retries automatically.', true);
     return false;
   }
 
@@ -239,15 +242,14 @@ export default function Editor({ id: openId, onCreate }: { id: string | null; on
     if (i >= 0) spliceBody(i, i + from.length, to);
   }
 
-  /** Points every Markdown image with exactly this URL at `to`; last first, so earlier offsets stay valid. */
   /** After the focused banner button disappears: back to the body, unless the owner has already moved on. */
   function refocus() {
     if (!document.activeElement || document.activeElement === document.body) ta.current?.focus();
   }
 
+  /** Points every Markdown image (outside code) with exactly this URL at `to`; last first, so earlier offsets stay valid. */
   function swapImage(from: string, to: string) {
-    for (const m of [...ta.current!.value.matchAll(IMAGE_RE)].reverse())
-      if (m[2] === from) spliceBody(m.index + m[1].length, m.index + m[0].length, to);
+    for (const m of imageMatches(ta.current!.value).reverse()) if (m.url === from) spliceBody(m.start, m.end, to);
   }
 
   /** "Copy to my storage": each off-CDN image (body and cover) through /admin/images/import; one failure stops none. */
@@ -350,6 +352,8 @@ export default function Editor({ id: openId, onCreate }: { id: string | null; on
         <RestorePrompt local={restore.local} older={restore.older} onDiscard={discard}
           onRestore={() => { setRestore(null); commit(restore.local); }} />
       )}
+      {/* Nothing is editable until the owner chooses: an edit would overwrite the offered device copy, which a reload then loses. */}
+      <fieldset disabled={!!restore} className="m-0 min-w-0 border-0 p-0">
       {(offsite.length > 0 || localImages.length > 0) && (
         <div className="mt-6 space-y-3 rounded border border-dashed border-copper px-4 py-3 text-sm">
           {offsite.length > 0 && (
@@ -416,7 +420,7 @@ export default function Editor({ id: openId, onCreate }: { id: string | null; on
 
         <label className="block">
           <span className={label}>Description</span>
-          <textarea value={f.description} rows={3} onChange={(e) => edit({ description: e.target.value })} className={field}
+          <textarea value={f.description} rows={3} maxLength={LIMITS.descriptionChars} onChange={(e) => edit({ description: e.target.value })} className={field}
             aria-describedby={`${uid}-dc`} aria-invalid={words > LIMITS.descriptionWords || undefined} />
           <span id={`${uid}-dc`} className={`mt-1 block text-right font-mono text-xs ${words > LIMITS.descriptionWords ? 'text-copper-hi' : 'text-ash'}`}>
             {words} / {LIMITS.descriptionWords} words
@@ -459,6 +463,7 @@ export default function Editor({ id: openId, onCreate }: { id: string | null; on
       </div>
 
       {id && <PublishBar id={id} draft={draft} meta={meta} uploads={uploads} save={save} setMeta={setMeta} toast={toast} />}
+      </fieldset>
       {conflict?.open && (
         <ConflictDialog mine={draft} theirs={conflict.theirs} onChoose={(c) => void resolve(c)} onClose={() => setConflict((c) => c && { ...c, open: false })} />
       )}
