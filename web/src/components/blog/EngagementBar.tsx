@@ -8,8 +8,8 @@ const icon = { viewBox: '0 0 24 24', className: 'h-5 w-5', fill: 'none', stroke:
 
 /**
  * Likes, comments and Share. The article page places it: a sticky side rail at ≥ 1024 px, a bar pinned to the bottom
- * of the article below that. Counts come from the page's shared stats GET; the like and comment slots become buttons
- * in Phase 7.
+ * of the article below that (being sticky, it is also what the share menu is positioned against below 1024 px).
+ * Counts come from the page's shared stats GET; the like and comment slots become buttons in Phase 7.
  */
 export default function EngagementBar({ slug, url, title, className = '' }: { slug: string; url: string; title: string; className?: string }) {
   const [stats, setStats] = useState<Stats | null>(null);

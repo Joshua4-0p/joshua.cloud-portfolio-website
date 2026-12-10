@@ -30,3 +30,7 @@ test('a published title in root files is not a failure; the same text in JS stil
   assert.equal(run({ '.blog/blog.json': blog, 'out/_next/static/chunks/a.js': '"How I Upload Markdown"' }), 1);
   assert.equal(run({ '.blog/blog.json': blog, 'out/index.html': 'Upload Markdown' }), 1); // not an article string
 });
+test('a title inside its own description: the description is still stripped whole', () => {
+  const blog = JSON.stringify({ articles: [{ title: 'Notes', description: 'Notes: Upload Markdown the easy way', slug: 'md' }] });
+  assert.equal(run({ '.blog/blog.json': blog, 'out/index.html': '<h2>Notes</h2><p>Notes: Upload Markdown the easy way</p>' }), 0);
+});

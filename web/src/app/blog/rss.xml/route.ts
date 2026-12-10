@@ -1,7 +1,7 @@
 import { profile, SITE_URL } from '@/content/site';
 import { loadBlog } from '@/lib/blog/data';
 
-// /blog/rss.xml: RSS 2.0 of the 20 newest articles (the export is already newest first).
+// /blog/rss.xml: RSS 2.0 of the 20 newest articles.
 export const dynamic = 'force-static';
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
@@ -9,7 +9,8 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 export function GET() {
   const { articles, categories } = loadBlog();
   const names = new Map(categories.map((c) => [c.slug, c.name]));
-  const items = articles.slice(0, 20).map((a) => {
+  const newest = [...articles].sort((x, y) => y.date.localeCompare(x.date)).slice(0, 20);
+  const items = newest.map((a) => {
     const link = esc(`${SITE_URL}/blog/${a.slug}/`);
     return `<item><title>${esc(a.title)}</title><link>${link}</link><guid isPermaLink="true">${link}</guid>`
       + `<pubDate>${new Date(a.date).toUTCString()}</pubDate><description>${esc(a.description)}</description>`

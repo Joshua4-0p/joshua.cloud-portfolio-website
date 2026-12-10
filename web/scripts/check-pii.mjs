@@ -6,7 +6,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { articleStripper } from './article-text.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const root = process.env.PII_ROOT ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'); // PII_ROOT: self-test only
 const patterns = [
   // Cameroon mobile. Not inside a longer digit run, and not after a float's dot ("0.6…" / "*.6…" in minified three.js),
   // but a dot after a letter ("Tel.6…") still counts: JS can't have letter-dot-digit, so that's prose.

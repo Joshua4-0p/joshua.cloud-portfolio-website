@@ -95,6 +95,7 @@ test('copy link copies the canonical URL', async ({ page, context }) => {
   await page.goto(`/blog/${hello.slug}/`);
   await hydrated(page);
   const toggle = page.locator('[data-share-toggle]');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await page.getByRole('button', { name: 'Copy link' }).click();
@@ -144,7 +145,11 @@ test('the native share sheet is used when available; cancelling it does nothing'
   });
   await page.goto(`/blog/${hello.slug}/`);
   await hydrated(page);
-  await page.locator('[data-share-toggle]').click();
+  const toggle = page.locator('[data-share-toggle]');
+  // No menu on this path, so the button is a plain button, not a disclosure.
+  await expect(toggle).not.toHaveAttribute('aria-expanded');
+  await expect(toggle).not.toHaveAttribute('aria-controls');
+  await toggle.click();
   expect(await page.evaluate(() => (window as unknown as { shared: unknown[] }).shared)).toEqual([{ title: hello.title, url: canonical }]);
   await expect(page.getByRole('button', { name: 'Copy link' })).toHaveCount(0);
 });
@@ -226,6 +231,22 @@ test('the engagement bar is a side rail at 1024 px and a bottom bar below, with 
   const end = (await bar.boundingBox())!;
   const footer = (await page.getByRole('contentinfo').boundingBox())!;
   expect(end.y + end.height).toBeLessThanOrEqual(footer.y);
+});
+
+test('the open share menu stays inside a 360 px screen with 4-digit counts', async ({ page }) => {
+  await page.route(STATS, (r) => r.fulfill({ status: 200, headers: cors, contentType: 'application/json', body: '{"views":9999,"readers":9999,"likes":9999,"comments":9999}' }));
+  await noShareApi(page);
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.goto(`/blog/${hello.slug}/`);
+  await hydrated(page);
+  await expect(page.locator('[data-engagement-bar] [data-slot="like"]')).toContainText('9999');
+  await page.locator('[data-share-toggle]').click();
+  const menu = page.locator('[data-engagement-bar] ul');
+  await expect(menu).toBeVisible();
+  const box = (await menu.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(360);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
 for (const vp of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {

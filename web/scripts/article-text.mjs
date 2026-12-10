@@ -11,6 +11,7 @@ export function articleStripper(root) {
   const f = path.join(root, '.blog', 'blog.json');
   const articles = existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')).articles ?? [] : [];
   const strings = [...new Set(articles.flatMap((a) => [a.title, a.description, a.slug && `/blog/${a.slug}/`]).filter(Boolean)
-    .flatMap((s) => [s, escapeHtml(s), JSON.stringify(s).slice(1, -1)]))];
+    .flatMap((s) => [s, escapeHtml(s), JSON.stringify(s).slice(1, -1)]))]
+    .sort((a, b) => b.length - a.length); // longest first: a title inside its own description must not split it
   return (file, text) => (/\.(m?js|map)$/i.test(file) ? text : strings.reduce((t, s) => t.replaceAll(s, ' '), text));
 }
