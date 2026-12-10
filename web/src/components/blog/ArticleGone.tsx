@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
+import { articleStats } from '@/lib/blog/stats';
 
 /**
  * After an unpublish the old static page stays live until the rebuild lands. Only the API's own
@@ -12,15 +13,9 @@ export default function ArticleGone({ slug, children }: { slug: string; children
   const [gone, setGone] = useState(false);
   const back = useRef<HTMLAnchorElement>(null);
   useEffect(() => {
-    const base = (process.env.NEXT_PUBLIC_BLOG_API ?? '').replace(/\/$/, '');
-    if (!base) return;
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), 3000);
-    fetch(`${base}/blog/articles/${encodeURIComponent(slug)}/stats`, { signal: ctl.signal })
-      .then(async (r) => { if (r.status === 404 && (await r.json())?.error === 'not_found') setGone(true); })
-      .catch(() => {})
-      .finally(() => clearTimeout(timer));
-    return () => { clearTimeout(timer); ctl.abort(); };
+    let live = true;
+    articleStats(slug).then((r) => { if (live && !r.ok && r.status === 404 && r.error === 'not_found') setGone(true); });
+    return () => { live = false; };
   }, [slug]);
   useEffect(() => { if (gone) back.current?.focus({ preventScroll: true }); }, [gone]);
 

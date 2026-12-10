@@ -4,6 +4,7 @@ import { profile } from '@/content/site';
 import { EMPTY_SLUG, formatDate, getArticle, loadBlog } from '@/lib/blog/data';
 import { renderArticle } from '@/lib/blog/markdown';
 import ArticleBody from '@/components/blog/ArticleBody';
+import LiveCounts from '@/components/blog/LiveCounts';
 import ArticleGone from '@/components/blog/ArticleGone';
 
 // Static export: only the slugs in .blog/blog.json exist; `output: 'export'` needs at least one param.
@@ -66,6 +67,7 @@ export default async function ArticlePage({ params }: PageProps<'/blog/[slug]'>)
           <p className="font-mono text-xs tracking-wider text-ash">
             <time dateTime={a.date}>{formatDate(a.date)}</time> · {a.readingMinutes} min read
           </p>
+          <LiveCounts articleId={a.id} slug={a.slug} mode="article" />
         </div>
         <ul className="mt-5 flex flex-wrap gap-2 font-mono text-xs" aria-label="Categories and tags">
           {a.categories.map((c) => (

@@ -1,20 +1,21 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { mockClient } from 'aws-sdk-client-mock';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, GetCommand, QueryCommand, BatchGetCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, GetCommand, QueryCommand, BatchGetCommand, PutCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { makePublicHandler } from './public';
 
 const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const ddbMock = mockClient(ddb);
-const handler = makePublicHandler({ ddb, tableName: 'T', salt: 's' });
+let now = 1_800_000_000_000;
+const handler = makePublicHandler({ ddb, tableName: 'T', getSalt: async () => 's', now: () => now });
 
 type Item = Record<string, any>;
 let table: Map<string, Item>;
 let gsiPublished: Item[];
 const put = (i: Item) => table.set(`${i.pk}|${i.sk}`, i);
 
-const call = async (routeKey: string, params?: Record<string, string>) => {
-  const r: any = await handler({ routeKey, pathParameters: params, headers: {}, isBase64Encoded: false } as any);
+const call = async (routeKey: string, params?: Record<string, string>, extra: Record<string, any> = {}) => {
+  const r: any = await handler({ routeKey, pathParameters: params, headers: {}, isBase64Encoded: false, ...extra } as any);
   return { status: r.statusCode as number, body: r.body ? JSON.parse(r.body) : undefined, headers: r.headers ?? {} };
 };
 
@@ -41,6 +42,23 @@ beforeEach(() => {
     if (i.IndexName === 'GSI1') return { Items: i.ExpressionAttributeValues[':k'] === 'STATUS#published' ? gsiPublished : [] };
     const prefix = i.ExpressionAttributeValues[':sk'] ?? '';
     return { Items: [...table.values()].filter((x) => x.pk === 'TAXO' && x.sk.startsWith(prefix)) };
+  });
+  // Conditional put: honours attribute_not_exists(pk) [OR #ttl < :now]; UpdateItem ADDs counters on STATS.
+  ddbMock.on(PutCommand).callsFake((i) => {
+    const old = table.get(`${i.Item.pk}|${i.Item.sk}`);
+    const free = !old || (i.ConditionExpression.includes('#ttl < :now') && old.ttl < i.ExpressionAttributeValues[':now']);
+    if (!free) throw Object.assign(new Error('cond'), { name: 'ConditionalCheckFailedException' });
+    put(i.Item);
+    return {};
+  });
+  ddbMock.on(UpdateCommand).callsFake((i) => {
+    const k = `${i.Key.pk}|${i.Key.sk}`;
+    const cur = table.get(k) ?? { ...i.Key };
+    const m = /ADD #f :one/.exec(i.UpdateExpression);
+    if (!m) throw new Error(`unexpected update ${i.UpdateExpression}`);
+    cur[i.ExpressionAttributeNames['#f']] = (cur[i.ExpressionAttributeNames['#f']] ?? 0) + 1;
+    table.set(k, cur);
+    return {};
   });
   put({ pk: 'TAXO', sk: 'CAT#devops', slug: 'devops', name: 'DevOps', order: 2 });
   put({ pk: 'TAXO', sk: 'CAT#ai', slug: 'ai', name: 'AI', order: 1 });
@@ -135,5 +153,93 @@ describe('GET /blog/articles/{slug}/stats', () => {
     expect((await call('GET /blog/articles/{slug}/stats', { slug: 'A B' })).status).toBe(400);
     expect((await call('GET /blog/articles/{slug}/stats', { slug: `${'a'.repeat(80)}-50` })).status).toBe(404); // longest lockSlug: valid, just unknown
     expect((await call('GET /nope')).status).toBe(404);
+  });
+});
+
+describe('POST /blog/articles/{id}/view', () => {
+  const V1 = '3f8c1c2e-6f0a-4a7e-9d51-0b3a7f2d9c11';
+  const view = (visitorId: unknown, id = 'live') =>
+    call('POST /blog/articles/{id}/view', { id }, { body: JSON.stringify({ visitorId }) });
+  const written = () => [...ddbMock.commandCalls(PutCommand), ...ddbMock.commandCalls(UpdateCommand)];
+  beforeEach(() => { put(article('live')); });
+
+  it('a new visitor adds a view and a reader', async () => {
+    const r = await view(V1);
+    expect(r).toMatchObject({ status: 200, body: { views: 1, readers: 1 } });
+    const keys = [...table.keys()];
+    expect(keys.some((k) => k.startsWith('VIEW#live#'))).toBe(true);
+    expect(keys.some((k) => k.startsWith('READER#live#'))).toBe(true);
+  });
+
+  it('a refresh within 30 minutes does not add a view', async () => {
+    await view(V1);
+    now += 60_000;
+    expect((await view(V1)).body).toMatchObject({ views: 1, readers: 1 });
+  });
+
+  it('the same visitor after 30 minutes adds a view but not a reader', async () => {
+    await view(V1);
+    now += 31 * 60_000; // the expired VIEW item may still exist: TTL deletion lags
+    expect((await view(V1)).body).toMatchObject({ views: 2, readers: 1 });
+    expect([...table.values()].find((x) => x.pk.startsWith('VIEW#'))!.ttl).toBe(Math.floor(now / 1000) + 1800);
+  });
+
+  it('a second visitor is a new reader', async () => {
+    await view(V1);
+    expect((await view('0a0a0a0a-1111-2222-3333-444444444444')).body).toMatchObject({ views: 2, readers: 2 });
+  });
+
+  it('invalid visitorId -> 400 with no writes', async () => {
+    for (const bad of ['', 'not-a-uuid', 123, null, `${V1}x`]) expect((await view(bad)).status).toBe(400);
+    expect((await call('POST /blog/articles/{id}/view', { id: 'live' }, { body: '{oops' })).status).toBe(400);
+    expect((await call('POST /blog/articles/{id}/view', { id: 'live' }, { body: JSON.stringify({ visitorId: V1, pad: 'x'.repeat(9000) }) })).status).toBe(400);
+    expect(written()).toHaveLength(0);
+  });
+
+  it('accepts an upper-case UUID', async () => {
+    expect((await view(V1.toUpperCase())).status).toBe(200);
+  });
+
+  it('unpublished, unknown or malformed article ids -> 404/400 with no writes', async () => {
+    put(article('gone', { status: 'unlisted' }));
+    expect((await view(V1, 'gone')).status).toBe(404);
+    expect((await view(V1, 'nope')).status).toBe(404);
+    expect((await view(V1, 'a b')).status).toBe(400);
+    expect(written()).toHaveLength(0);
+  });
+
+  it('raw visitorId is never written', async () => {
+    await view(V1);
+    const dump = JSON.stringify(written().map((c) => c.args[0].input));
+    expect(dump).not.toContain(V1);
+    for (const k of table.keys()) if (k.startsWith('VIEW#') || k.startsWith('READER#')) expect(k).toMatch(/^[A-Z]+#live#[0-9a-f]{64}\|[VR]$/);
+  });
+
+  it('a salt that cannot be read fails the route (500), never hashing with an empty salt', async () => {
+    const h = makePublicHandler({ ddb, tableName: 'T', getSalt: async () => { throw new Error('ssm down'); } });
+    const r: any = await h({ routeKey: 'POST /blog/articles/{id}/view', pathParameters: { id: 'live' }, body: JSON.stringify({ visitorId: V1 }), headers: {} } as any);
+    expect(r.statusCode).toBe(500);
+    expect(written()).toHaveLength(0);
+  });
+});
+
+describe('GET /blog/stats', () => {
+  const stats = (ids?: string) => call('GET /blog/stats', undefined, { queryStringParameters: ids === undefined ? undefined : { ids } });
+  it('returns counts per id, zeroed when an article has no stats yet', async () => {
+    put({ pk: 'ART#a', sk: 'STATS', views: 5, readers: 2, likes: 1, comments: 4 });
+    const r = await stats('a,b');
+    expect(r).toMatchObject({ status: 200, body: { a: { views: 5, readers: 2, likes: 1, comments: 4 }, b: { views: 0, readers: 0, likes: 0, comments: 0 } } });
+    expect(ddbMock.commandCalls(BatchGetCommand)[0].args[0].input.RequestItems!.T.ConsistentRead).toBe(true);
+  });
+
+  it('stats batch caps at 50 ids', async () => {
+    const ids = (n: number) => Array.from({ length: n }, (_, i) => `id${i}`).join(',');
+    expect((await stats(ids(50))).status).toBe(200);
+    expect((await stats(ids(51))).body).toEqual({ error: 'invalid' });
+    expect((await stats(`${ids(51)}`)).status).toBe(400);
+  });
+
+  it('rejects missing, empty and malformed ids', async () => {
+    for (const q of [undefined, '', ',', 'a b', 'a,b$']) expect((await stats(q)).status).toBe(400);
   });
 });

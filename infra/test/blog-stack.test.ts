@@ -195,15 +195,42 @@ describe('BlogStack', { timeout: 30_000 }, () => { // each new BlogStack bundles
     expect(stage.Properties.RouteSettings['GET /blog/export']).toMatchObject({ ThrottlingRateLimit: 1 });
   });
 
-  it('blog-public can only read the table', () => {
+  it('blog-public reads the table; writes only VIEW#/READER# puts and ART# updates; reads one SSM parameter', () => {
     const fn = Object.entries(t.findResources('AWS::Lambda::Function'))
       .find(([id]) => id.startsWith('BlogPublicFn'))!;
     const role = fn[1].Properties.Role['Fn::GetAtt'][0];
-    const actions = Object.values(t.findResources('AWS::IAM::Policy'))
+    const stmts = Object.values(t.findResources('AWS::IAM::Policy'))
       .filter((p: any) => p.Properties.Roles.some((r: any) => r.Ref === role))
-      .flatMap((p: any) => p.Properties.PolicyDocument.Statement).flatMap((s: any) => [s.Action].flat());
-    expect(actions.length).toBeGreaterThan(0);
-    for (const a of actions) expect(a).toMatch(/^dynamodb:(BatchGetItem|GetItem|Query|Scan|ConditionCheckItem|DescribeTable|GetRecords|GetShardIterator)$/);
+      .flatMap((p: any) => p.Properties.PolicyDocument.Statement) as any[];
+    const readOnly = /^dynamodb:(BatchGetItem|GetItem|Query|Scan|ConditionCheckItem|DescribeTable|GetRecords|GetShardIterator)$/;
+    const leading = (a: string) => stmts.filter((s) => [s.Action].flat().includes(a)).map((s) => s.Condition);
+    expect(leading('dynamodb:PutItem')).toEqual([{ 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['VIEW#*', 'READER#*'] } }]);
+    expect(leading('dynamodb:UpdateItem')).toEqual([{ 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['ART#*'] } }]);
+    const ssm = stmts.filter((s) => [s.Action].flat().some((a: string) => a.startsWith('ssm:')));
+    expect(ssm).toHaveLength(1);
+    expect(ssm[0].Action).toBe('ssm:GetParameter');
+    expect(JSON.stringify(ssm[0].Resource)).toMatch(/:parameter\/blog\/visitor-salt"/);
+    for (const a of stmts.flatMap((s) => [s.Action].flat()).filter((a) => !/^(dynamodb:(PutItem|UpdateItem)|ssm:GetParameter)$/.test(a))) {
+      expect(a).toMatch(readOnly);
+    }
+  });
+
+  it('the view route is public and throttled at 5 rps / burst 10, next to the export setting', () => {
+    const site = Object.entries(apis()).find(([, a]) => a.Properties.Name === 'blog-api')![0];
+    const routes = Object.values(t.findResources('AWS::ApiGatewayV2::Route')).map((r: any) => r.Properties).filter((r) => r.ApiId.Ref === site);
+    for (const key of ['POST /blog/articles/{id}/view', 'GET /blog/stats']) {
+      expect(routes.find((x) => x.RouteKey === key), key).toBeDefined();
+    }
+    const stage: any = Object.values(t.findResources('AWS::ApiGatewayV2::Stage')).find((s: any) => s.Properties.ApiId.Ref === site);
+    expect(stage.Properties.RouteSettings['POST /blog/articles/{id}/view']).toEqual({ ThrottlingRateLimit: 5, ThrottlingBurstLimit: 10 });
+    expect(stage.Properties.RouteSettings['GET /blog/export']).toMatchObject({ ThrottlingRateLimit: 1 });
+  });
+
+  it('the media CDN sends the security headers policy (nosniff)', () => {
+    // AWS-managed SecurityHeadersPolicy (adds X-Content-Type-Options: nosniff); referenced by id, no resource in the stack.
+    t.hasResourceProperties('AWS::CloudFront::Distribution', {
+      DistributionConfig: { DefaultCacheBehavior: { ResponseHeadersPolicyId: '67f7725c-6f97-4210-82d7-5512b31e9d03' } },
+    });
   });
 
   it('alarms (design §10): Errors >= 1 in 5 min on both blog Lambdas, 5xx >= 1 in 5 min on both APIs, to OpsAlerts', () => {

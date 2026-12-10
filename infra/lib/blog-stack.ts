@@ -76,6 +76,7 @@ export class BlogStack extends cdk.Stack {
         origin: origins.S3BucketOrigin.withOriginAccessControl(this.mediaBucket),
         viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.HTTPS_ONLY,
         cachePolicy: cloudfront.CachePolicy.CACHING_OPTIMIZED,
+        responseHeadersPolicy: cloudfront.ResponseHeadersPolicy.SECURITY_HEADERS, // nosniff etc.
       },
     });
 
@@ -169,15 +170,32 @@ export class BlogStack extends cdk.Stack {
     adminStage.routeSettings = { 'PUT /admin/articles/{id}': { ThrottlingRateLimit: 5, ThrottlingBurstLimit: 10 } }; // raw JSON: CloudFormation casing
     for (const r of adminRoutes) adminStage.node.addDependency(r);
 
-    // blog-public: export for the build, public stats. Table read only.
+    // blog-public: export for the build, public stats, views. Reads the table; writes only through the two statements
+    // below (IAM can scope the leading key but not the sort key, so the STATS-only rule lives in the code).
     const publicFn = this.fn('BlogPublic', 'lambda/blog/public.ts', { TABLE_NAME: this.table.tableName });
     this.table.grantReadData(publicFn);
+    const leadingKeys = (...p: string[]) => ({ 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': p } });
+    publicFn.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['dynamodb:PutItem'], resources: [this.table.tableArn], conditions: leadingKeys('VIEW#*', 'READER#*'),
+    }));
+    publicFn.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['dynamodb:UpdateItem'], resources: [this.table.tableArn], conditions: leadingKeys('ART#*'),
+    }));
+    // The visitor-hash salt: an SSM SecureString created out of band, read once per cold start.
+    publicFn.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['ssm:GetParameter'], resources: [`arn:aws:ssm:${this.region}:${this.account}:parameter/blog/visitor-salt`],
+    }));
     const publicRoutes = this.addRoutes(publicFn, [
       { method: apigw.HttpMethod.GET, path: '/blog/export', auth: 'none' },
       { method: apigw.HttpMethod.GET, path: '/blog/articles/{slug}/stats', auth: 'none' },
+      { method: apigw.HttpMethod.GET, path: '/blog/stats', auth: 'none' },
+      { method: apigw.HttpMethod.POST, path: '/blog/articles/{id}/view', auth: 'none' },
     ]);
     const siteStage = this.api.defaultStage!.node.defaultChild as apigw.CfnStage;
-    siteStage.routeSettings = { 'GET /blog/export': { ThrottlingRateLimit: 1, ThrottlingBurstLimit: 2 } };
+    siteStage.routeSettings = {
+      'GET /blog/export': { ThrottlingRateLimit: 1, ThrottlingBurstLimit: 2 },
+      'POST /blog/articles/{id}/view': { ThrottlingRateLimit: 5, ThrottlingBurstLimit: 10 },
+    };
     for (const r of publicRoutes) siteStage.node.addDependency(r);
 
     // Monitoring (design §10): any Lambda error or API 5xx in 5 minutes emails the owner via TalkingDrumStack's topic.

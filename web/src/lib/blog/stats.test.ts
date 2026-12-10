@@ -1,0 +1,70 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+let fetchMock: ReturnType<typeof vi.fn>;
+const urls = () => fetchMock.mock.calls.map((c) => String(c[0]));
+const fresh = async () => { vi.resetModules(); return import('./stats'); };
+
+beforeEach(() => {
+  process.env.NEXT_PUBLIC_BLOG_API = 'https://api.example.com';
+  fetchMock = vi.fn();
+  vi.stubGlobal('fetch', fetchMock);
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe('articleStats', () => {
+  it('shares one GET per slug between callers', async () => {
+    fetchMock.mockResolvedValue(json(200, { views: 3, readers: 2, likes: 1, comments: 0 }));
+    const { articleStats } = await fresh();
+    const [a, b] = await Promise.all([articleStats('my-post'), articleStats('my-post')]);
+    expect(a).toBe(b);
+    expect(a).toMatchObject({ ok: true, data: { views: 3 } });
+    expect(urls()).toEqual(['https://api.example.com/blog/articles/my-post/stats']);
+  });
+
+  it('keeps the API status and error code so callers can tell not_found from other failures', async () => {
+    fetchMock.mockResolvedValue(json(404, { error: 'not_found' }));
+    const { articleStats } = await fresh();
+    expect(await articleStats('gone')).toMatchObject({ ok: false, status: 404, error: 'not_found' });
+  });
+
+  it('makes no request when no API is configured', async () => {
+    process.env.NEXT_PUBLIC_BLOG_API = '';
+    const { articleStats } = await fresh();
+    expect(await articleStats('x')).toMatchObject({ ok: false, status: 0 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('cardStats', () => {
+  it('collects the ids of one tick into a single GET', async () => {
+    fetchMock.mockResolvedValue(json(200, { a: { views: 1, readers: 1, likes: 0, comments: 0 }, b: { views: 2, readers: 1, likes: 0, comments: 0 } }));
+    const { cardStats } = await fresh();
+    const [a, b, a2] = await Promise.all([cardStats('a'), cardStats('b'), cardStats('a')]);
+    expect(a?.views).toBe(1);
+    expect(b?.views).toBe(2);
+    expect(a2).toBe(a);
+    expect(urls()).toEqual(['https://api.example.com/blog/stats?ids=a,b']);
+  });
+
+  it('chunks into requests of at most 50 ids', async () => {
+    fetchMock.mockImplementation(async (u: string) => {
+      const ids = new URL(u).searchParams.get('ids')!.split(',');
+      return json(200, Object.fromEntries(ids.map((i) => [i, { views: 0, readers: 0, likes: 0, comments: 0 }])));
+    });
+    const { cardStats } = await fresh();
+    const ids = Array.from({ length: 120 }, (_, i) => `id${i}`);
+    await Promise.all(ids.map(cardStats));
+    expect(urls()).toHaveLength(3);
+    expect(urls().map((u) => new URL(u).searchParams.get('ids')!.split(',').length)).toEqual([50, 50, 20]);
+  });
+
+  it('resolves null for every id when the request fails (429 or network) and for ids the API omits', async () => {
+    fetchMock.mockResolvedValueOnce(json(429, { message: 'Too Many Requests' }));
+    const { cardStats } = await fresh();
+    expect(await Promise.all([cardStats('a'), cardStats('b')])).toEqual([null, null]);
+
+    fetchMock.mockResolvedValueOnce(json(200, { c: { views: 1, readers: 1, likes: 0, comments: 0 } }));
+    expect(await Promise.all([cardStats('c'), cardStats('d')])).toEqual([expect.objectContaining({ views: 1 }), null]);
+  });
+});

@@ -108,3 +108,35 @@ test('no overlay when stats succeeds or the API is unreachable', async ({ page }
   await page.waitForTimeout(500);
   await expect(page.getByText('This article is no longer available')).toHaveCount(0);
 });
+
+const VIEW = '**/blog/articles/*/view';
+
+test('article page shows live counts from one stats GET and posts one view', async ({ page }) => {
+  let stats = 0;
+  const views: { id: string; body: { visitorId: string } }[] = [];
+  await page.route(STATS, (r) => { stats++; return r.fulfill({ status: 200, headers: cors, contentType: 'application/json', body: '{"views":41,"readers":9,"likes":3,"comments":1}' }); });
+  await page.route(VIEW, (r) => {
+    if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 204, headers: { ...cors, 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'POST' } });
+    views.push({ id: r.request().url().split('/').at(-2)!, body: r.request().postDataJSON() });
+    return r.fulfill({ status: 200, headers: cors, contentType: 'application/json', body: '{"views":42,"readers":9}' });
+  });
+  await page.goto(ARTICLE);
+  await expect(page.locator('[data-live-counts]')).toHaveText('42 views · 9 readers · 3 likes · 1 comment');
+  expect(stats).toBe(1);
+  expect(views).toHaveLength(1);
+  expect(views[0].id).toBe(standalone.id);
+  expect(views[0].body.visitorId).toMatch(/^[0-9a-f-]{36}$/);
+  expect(await page.evaluate(() => localStorage.getItem('blog.visitor'))).toBe(views[0].body.visitorId);
+});
+
+test('counts stay hidden, with no error shown, when the API answers 429', async ({ page }) => {
+  let calls = 0;
+  const throttled = (r: import('@playwright/test').Route) => { calls++; return r.fulfill({ status: 429, headers: cors, contentType: 'application/json', body: '{"message":"Too Many Requests"}' }); };
+  await page.route(STATS, throttled);
+  await page.route(VIEW, throttled);
+  await page.goto(ARTICLE);
+  await expect.poll(() => calls).toBeGreaterThanOrEqual(2);
+  await page.waitForTimeout(300);
+  await expect(page.locator('[data-live-counts]')).toHaveCount(0);
+  await expect(page.getByText('This article is no longer available')).toHaveCount(0);
+});

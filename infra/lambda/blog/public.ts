@@ -1,15 +1,16 @@
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, GetCommand, QueryCommand, BatchGetCommand, type QueryCommandInput } from '@aws-sdk/lib-dynamodb';
+import { SSMClient, GetParameterCommand } from '@aws-sdk/client-ssm';
+import { DynamoDBDocumentClient, GetCommand, QueryCommand, BatchGetCommand, PutCommand, UpdateCommand, type QueryCommandInput } from '@aws-sdk/lib-dynamodb';
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from 'aws-lambda';
-import { json, routeKey } from './http';
-import { art, slugKey, seriesKey, statsKey } from './keys';
+import { json, parseJson, routeKey } from './http';
+import { art, slugKey, seriesKey, statsKey, hashVisitor } from './keys';
 import type { BlogExport, PublicArticle, Series, Category, Tag, Stats } from '../../../web/src/lib/blog/types';
 
 export interface PublicDeps {
   ddb: DynamoDBDocumentClient;
   tableName: string;
-  /** Visitor-hash salt; used by views/readers (Task 22). */
-  salt: string;
+  /** Visitor-hash salt (SSM SecureString in production). Rejects when unreadable: the view route then fails, never hashing with ''. */
+  getSalt: () => Promise<string>;
   now?: () => number;
 }
 
@@ -17,6 +18,9 @@ type Item = Record<string, any>;
 type Res = APIGatewayProxyResultV2;
 
 const SLUG_RE = /^[a-z0-9-]{1,90}$/; // slugify caps at 80, lockSlug may add "-50"
+const ID_RE = /^[A-Za-z0-9-]{1,40}$/; // ULIDs; fixtures use other strings
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const VIEW_TTL_S = 1800;
 const err = (status: number, error: string) => json(status, { error });
 const notFound = () => err(404, 'not_found');
 const isLive = (i: Item | undefined): i is Item => i?.status === 'published' && !!i.published && !!i.slug;
@@ -35,7 +39,7 @@ function toPublic(i: Item, series: Map<string, Item>): PublicArticle {
   };
 }
 
-export function makePublicHandler({ ddb, tableName: TableName }: PublicDeps) {
+export function makePublicHandler({ ddb, tableName: TableName, getSalt, now = Date.now }: PublicDeps) {
   async function queryAll(input: Omit<QueryCommandInput, 'TableName'>): Promise<Item[]> {
     const items: Item[] = [];
     let ExclusiveStartKey: Item | undefined;
@@ -103,14 +107,58 @@ export function makePublicHandler({ ddb, tableName: TableName }: PublicDeps) {
     const a = await get(art(lock.articleId));
     // An orphaned slug lock (the article now has another slug) must not become a second URL.
     if (!isLive(a) || a.slug !== slug) return notFound();
-    const s = await get(statsKey(a.id));
-    const stats: Stats = { views: s?.views ?? 0, readers: s?.readers ?? 0, likes: s?.likes ?? 0, comments: s?.comments ?? 0 };
-    return json(200, stats);
+    return json(200, zero(await get(statsKey(a.id))));
+  }
+
+  const zero = (s?: Item): Stats => ({ views: s?.views ?? 0, readers: s?.readers ?? 0, likes: s?.likes ?? 0, comments: s?.comments ?? 0 });
+
+  /** Conditional put; false when the condition fails (item already there). */
+  async function putOnce(Item: Item, ConditionExpression: string, extra: Item = {}): Promise<boolean> {
+    try {
+      await ddb.send(new PutCommand({ TableName, Item, ConditionExpression, ...extra }));
+      return true;
+    } catch (x: any) {
+      if (x?.name === 'ConditionalCheckFailedException') return false;
+      throw x;
+    }
+  }
+  const add = (id: string, field: 'views' | 'readers') => ddb.send(new UpdateCommand({
+    TableName, Key: statsKey(id), UpdateExpression: 'ADD #f :one', ExpressionAttributeNames: { '#f': field }, ExpressionAttributeValues: { ':one': 1 },
+  }));
+
+  /**
+   * A view counts once per visitor per 30 minutes; a reader counts once ever. DynamoDB TTL deletes lag by up to 48 h,
+   * so an expired VIEW item is treated as absent (`#ttl < :now`). Only salted hashes are stored.
+   */
+  async function view(e: APIGatewayProxyEventV2): Promise<Res> {
+    const id = e.pathParameters?.id ?? '';
+    if (!ID_RE.test(id)) return err(400, 'invalid');
+    const visitorId = parseJson<{ visitorId?: unknown }>(e, 8 * 1024)?.visitorId;
+    if (typeof visitorId !== 'string' || !UUID_RE.test(visitorId)) return err(400, 'invalid');
+    const a = await get(art(id));
+    if (!isLive(a)) return notFound();
+    const h = hashVisitor(visitorId.toLowerCase(), await getSalt());
+    const nowS = Math.floor(now() / 1000);
+    if (await putOnce({ pk: `VIEW#${id}#${h}`, sk: 'V', ttl: nowS + VIEW_TTL_S },
+      'attribute_not_exists(pk) OR #ttl < :now', { ExpressionAttributeNames: { '#ttl': 'ttl' }, ExpressionAttributeValues: { ':now': nowS } })) await add(id, 'views');
+    if (await putOnce({ pk: `READER#${id}#${h}`, sk: 'R' }, 'attribute_not_exists(pk)')) await add(id, 'readers');
+    const { views, readers } = zero(await get(statsKey(id)));
+    return json(200, { views, readers });
+  }
+
+  /** Zero-filled per requested id: a live article with no activity has no STATS item yet. */
+  async function statsBatch(e: APIGatewayProxyEventV2): Promise<Res> {
+    const ids = [...new Set((e.queryStringParameters?.ids ?? '').split(','))];
+    if (ids.length > 50 || !ids.every((i) => ID_RE.test(i))) return err(400, 'invalid');
+    const found = new Map((await batchGet(ids.map(statsKey))).map((s) => [String(s.pk).slice(4), s]));
+    return json(200, Object.fromEntries(ids.map((i) => [i, zero(found.get(i))])));
   }
 
   const routes: Record<string, (e: APIGatewayProxyEventV2) => Promise<Res>> = {
     'GET /blog/export': exportAll,
     'GET /blog/articles/{slug}/stats': articleStats,
+    'GET /blog/stats': statsBatch,
+    'POST /blog/articles/{id}/view': view,
   };
 
   return async (e: APIGatewayProxyEventV2): Promise<Res> => {
@@ -124,8 +172,14 @@ export function makePublicHandler({ ddb, tableName: TableName }: PublicDeps) {
   };
 }
 
+// Read once per cold start; a failed read is not cached so the next request retries.
+let salt: Promise<string> | undefined;
+const getSalt = () => salt ??= new SSMClient({}).send(new GetParameterCommand({ Name: '/blog/visitor-salt', WithDecryption: true }))
+  .then((r) => r.Parameter?.Value || Promise.reject(new Error('visitor salt is empty')))
+  .catch((x) => { salt = undefined; throw x; });
+
 export const handler = makePublicHandler({
   ddb: DynamoDBDocumentClient.from(new DynamoDBClient({})),
   tableName: process.env.TABLE_NAME!,
-  salt: process.env.VISITOR_SALT ?? '',
+  getSalt,
 });
