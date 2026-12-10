@@ -33,7 +33,7 @@ interface Ctx { e: APIGatewayProxyEventV2; body: Item; id: string; slug: string;
 
 export const MAX_BODY = 256 * 1024;
 const STATUSES = ['draft', 'published', 'unlisted'] as const;
-const PARAM_RE = /^[A-Za-z0-9_-]{1,80}$/;
+const PARAM_RE = /^[A-Za-z0-9_-]{1,90}$/; // slugs: slugify caps at 80, plus a "-n" suffix
 const SLUG_RE = /^[a-z0-9-]{1,60}$/;
 const SEED_CATEGORIES: [string, string][] = [
   ['cloud-computing', 'Cloud Computing'], ['devops', 'DevOps'], ['networking', 'Networking'],

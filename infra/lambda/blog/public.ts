@@ -16,7 +16,7 @@ export interface PublicDeps {
 type Item = Record<string, any>;
 type Res = APIGatewayProxyResultV2;
 
-const SLUG_RE = /^[a-z0-9-]{1,80}$/;
+const SLUG_RE = /^[a-z0-9-]{1,90}$/; // slugify caps at 80, lockSlug may add "-50"
 const err = (status: number, error: string) => json(status, { error });
 const notFound = () => err(404, 'not_found');
 const isLive = (i: Item | undefined): i is Item => i?.status === 'published' && !!i.published && !!i.slug;

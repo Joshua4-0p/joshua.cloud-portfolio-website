@@ -29,7 +29,16 @@ if (process.env.BLOG_FIXTURE === '1' || !process.env.AWS_BRANCH) {
   const base = (process.env.NEXT_PUBLIC_BLOG_API ?? '').replace(/\/$/, '');
   try {
     if (!base) throw new Error('NEXT_PUBLIC_BLOG_API is not set');
-    const res = await fetch(`${base}/blog/export`, { signal: AbortSignal.timeout(20_000), cache: 'no-store' });
+    // The export route is public and throttled: retry 429/5xx/network a few times so a busy API doesn't fail the build.
+    let res;
+    for (let i = 0; ; i++) {
+      res = await fetch(`${base}/blog/export`, { signal: AbortSignal.timeout(20_000), cache: 'no-store' }).catch((e) => e);
+      const transient = res instanceof Error || res.status === 429 || res.status >= 500;
+      if (!transient || i === 4) break;
+      console.warn(`fetch-blog: ${res.status ?? res.message}, retrying`);
+      await new Promise((r) => setTimeout(r, 2000 * 2 ** i)); // 2, 4, 8, 16 s
+    }
+    if (res instanceof Error) throw res;
     if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     if (!Array.isArray(data?.articles) || !Array.isArray(data?.categories)) throw new Error('unexpected export shape');

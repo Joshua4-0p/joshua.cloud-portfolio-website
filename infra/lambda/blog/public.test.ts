@@ -133,6 +133,7 @@ describe('GET /blog/articles/{slug}/stats', () => {
 
   it('stats rejects a malformed slug and unknown routes are 404', async () => {
     expect((await call('GET /blog/articles/{slug}/stats', { slug: 'A B' })).status).toBe(400);
+    expect((await call('GET /blog/articles/{slug}/stats', { slug: `${'a'.repeat(80)}-50` })).status).toBe(404); // longest lockSlug: valid, just unknown
     expect((await call('GET /nope')).status).toBe(404);
   });
 });

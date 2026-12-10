@@ -58,6 +58,18 @@ describe('createAutosave', () => {
     expect(a.pendingLocal()).toEqual({ fields: 'ab', at: 42, version: 1 });
   });
 
+  it('edits typed during a save that succeeds are stored against the new version', async () => {
+    let release!: (r: SaveResult) => void;
+    const save = vi.fn((): Promise<SaveResult> => new Promise((r) => { release = r; }));
+    const { a, storage } = setup(save, { now: () => 42 });
+    a.change('a');
+    await tick(1500);
+    a.change('ab'); // stored with version 1 while the save of 'a' is in flight
+    release(ok(2));
+    await tick(0);
+    expect(JSON.parse(storage.m.get(KEY)!)).toEqual({ fields: 'ab', at: 42, version: 2 }); // a crash now restores 'ab' as newer, not "older"
+  });
+
   it('edits made during an in-flight save are sent next and not marked saved early', async () => {
     let release!: (r: SaveResult) => void;
     const save = vi.fn((_f: string, v: number): Promise<SaveResult> => Promise.resolve(ok(v + 1)));

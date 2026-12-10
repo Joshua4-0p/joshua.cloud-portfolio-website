@@ -5,7 +5,7 @@ import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const root = process.env.SPLIT_ROOT ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'); // SPLIT_ROOT: self-test only
 const fails = [];
 const files = (dir) => readdirSync(dir).flatMap((n) => {
   const p = path.join(dir, n);
@@ -18,9 +18,11 @@ function checkPortfolio(dir) {
   const name = path.relative(root, dir);
   if (existsSync(path.join(dir, 'edit'))) fails.push(`${name}/edit/ exists in the portfolio build`);
   // The UI strings survive minification (component names do not). '/admin/' covers every admin API route, but only in
-  // JS: an article (out/blog HTML) may legitimately mention '/admin/' in a code sample.
+  // JS. Article pages (out/blog, out/pagefind) are the owner's own text and may mention any of these: admin code can
+  // only leak through out/_next or a route folder, which stay scanned.
   const needles = ['Not authorised', 'Upload Markdown', process.env.ADMIN_API_HOST, process.env.ADMIN_CLIENT_ID].filter(Boolean);
-  for (const f of files(dir).filter((f) => TEXT.test(f))) {
+  const skip = ['blog', 'pagefind'].map((d) => path.join(dir, d) + path.sep);
+  for (const f of files(dir).filter((f) => TEXT.test(f) && !skip.some((s) => f.startsWith(s)))) {
     const s = readFileSync(f, 'utf8');
     for (const n of /\.(m?js|map)$/i.test(f) ? [...needles, '/admin/'] : needles)
       if (s.includes(n)) fails.push(`${path.relative(root, f)} contains an admin marker`);

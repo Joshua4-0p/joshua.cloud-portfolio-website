@@ -64,8 +64,10 @@ export function createAutosave<T>(o: {
     if (dead) return;
     if (r.ok) {
       attempts = 0;
-      // Newer edits arrived while this save was in flight: they are still only on this device.
-      if (seq === sent) { forget(); set('saved', { savedAt: r.savedAt }); } else set('dirty');
+      // Newer edits arrived while this save was in flight: they are still only on this device, and build on the new
+      // version (else a crash-restore would label them "older").
+      if (seq === sent) { forget(); set('saved', { savedAt: r.savedAt }); }
+      else { writeLocal(key, { fields: latest as T, at: now(), version }, storage); set('dirty'); }
     } else if (r.status === 409) {
       current = r.current;
       clearTimers();
