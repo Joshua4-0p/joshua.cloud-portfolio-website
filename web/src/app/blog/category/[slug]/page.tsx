@@ -34,7 +34,14 @@ export default async function CategoryPage({ params }: PageProps<'/blog/category
   const { slug } = await params;
   const { articles, categories } = loadBlog();
   const c = findCategory(slug);
-  if (!c) return <h1 className="font-display py-24 text-center text-[clamp(48px,9vw,120px)]">Nothing here yet</h1>;
+  if (!c) {
+    return (
+      <div className="py-24 text-center">
+        <h1 className="font-display text-[clamp(48px,9vw,120px)]">Nothing here yet</h1>
+        <Link href="/blog/" className="mt-10 inline-block rounded-full bg-copper px-6 py-3 font-medium text-ink hover:bg-copper-hi">Back to the blog</Link>
+      </div>
+    );
+  }
   const list = articles.filter((a) => a.categories.includes(slug));
   return (
     <>

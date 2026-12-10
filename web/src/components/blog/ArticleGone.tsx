@@ -23,7 +23,7 @@ export default function ArticleGone({ slug, children }: { slug: string; children
     <div className="relative">
       <div inert={gone}>{children}</div>
       {gone && (
-        <div role="alert" className="absolute inset-0 z-10 bg-ink/95 backdrop-blur-sm">
+        <div role="alert" data-pagefind-ignore className="absolute inset-0 z-10 bg-ink/95 backdrop-blur-sm">
           <div className="sticky top-32 py-16 text-center">
             <p className="font-display text-[clamp(32px,5vw,64px)]">This article is no longer available</p>
             <Link ref={back} href="/blog/" className="mt-8 inline-block rounded-full bg-copper px-6 py-3 font-medium text-ink hover:bg-copper-hi">Back to the blog</Link>

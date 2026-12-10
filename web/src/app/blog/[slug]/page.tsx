@@ -45,16 +45,17 @@ export default async function ArticlePage({ params }: PageProps<'/blog/[slug]'>)
     );
   }
   const names = new Map(loadBlog().categories.map((c) => [c.slug, c.name]));
-  // Pagefind indexes article pages only (data-pagefind-body; scripts/postbuild.mjs); the category slug is the search filter.
+  // Pagefind indexes article pages only (data-pagefind-body; scripts/postbuild.mjs): the title, description, tags and body.
+  // Chrome (series label, byline, date, counts, category chips) is data-pagefind-ignore, which still keeps its meta and filter values.
   return (
     <article data-pagefind-body className="mx-auto max-w-[70ch]">
       <header>
         {a.series && (
-          <p className="font-mono text-xs tracking-[0.2em] text-copper-hi">{a.series.name.toUpperCase()} · PART {a.series.position}</p>
+          <p data-pagefind-ignore className="font-mono text-xs tracking-[0.2em] text-copper-hi">{a.series.name.toUpperCase()} · PART {a.series.position}</p>
         )}
         <h1 data-reveal data-pagefind-meta="title" className="font-display mt-4 text-[clamp(44px,7vw,96px)] leading-[0.95]">{a.title}</h1>
         <p data-pagefind-meta="description" className="mt-6 text-xl leading-relaxed text-bone/80">{a.description}</p>
-        <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-4 border-y rule py-5">
+        <div data-pagefind-ignore className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-4 border-y rule py-5">
           <div className="flex items-center gap-3">
             <img src="/images/portrait-chip-320.webp" alt="" width={44} height={44} className="h-11 w-11 rounded-full object-cover" />
             <div>
@@ -69,7 +70,7 @@ export default async function ArticlePage({ params }: PageProps<'/blog/[slug]'>)
         </div>
         <ul className="mt-5 flex flex-wrap gap-2 font-mono text-xs" aria-label="Categories and tags">
           {a.categories.map((c) => (
-            <li key={c} data-pagefind-filter={`category:${c}`} className="rounded-full border border-copper/60 px-3 py-1 text-copper-hi">{names.get(c) ?? c}</li>
+            <li key={c} data-pagefind-ignore data-pagefind-filter={`category:${c}`} className="rounded-full border border-copper/60 px-3 py-1 text-copper-hi">{names.get(c) ?? c}</li>
           ))}
           {a.tags.map((t) => <li key={t} className="px-1 py-1 text-ash">#{t}</li>)}
         </ul>

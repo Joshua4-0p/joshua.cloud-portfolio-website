@@ -12,7 +12,7 @@ export default function ArticleCard({ card: a, categoryNames, eager }: { card: C
     <article className="group relative flex min-w-0 flex-col">
       <div className="overflow-hidden rounded-2xl border rule">
         {a.coverImage ? (
-          <img src={a.coverImage} alt="" width={1280} height={800} loading={eager ? 'eager' : 'lazy'} decoding="async"
+          <img src={a.coverImage} alt="" width={1280} height={800} loading={eager ? 'eager' : 'lazy'} fetchPriority={eager ? 'high' : undefined} decoding="async"
             className="aspect-[16/10] w-full object-cover transition-transform duration-500 motion-safe:group-hover:scale-[1.03]" />
         ) : (
           <span data-cover aria-hidden="true" className="flex aspect-[16/10] w-full flex-col justify-between p-5 text-bone" style={{ background: COVER_BACKGROUND }}>
