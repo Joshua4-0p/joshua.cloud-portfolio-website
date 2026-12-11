@@ -132,6 +132,7 @@ test('delete my account asks in the page, then deletes and signs out', async ({ 
   const confirm = page.getByRole('group', { name: 'Confirm account deletion' });
   await expect(confirm).toContainText('cannot be undone');
   await expect(page.getByText(/shown as “Deleted user”/)).toBeVisible();
+  await expect(page.getByText(/Your comments are not deleted: their text stays/)).toBeVisible();
   await expect(confirm.getByRole('button', { name: 'Cancel' })).toBeFocused();
   await confirm.getByRole('button', { name: 'Cancel' }).click();
   expect(db.calls.some((c) => c.call === 'DELETE /me')).toBe(false);

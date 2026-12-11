@@ -25,6 +25,7 @@ const exact = (iso: string) => new Date(iso).toLocaleString('en-GB', { dateStyle
 const signIn = async () => (await import('@/lib/auth')).signIn(location.pathname + location.search + '#comments');
 
 function problem(r: Fail, what: 'post' | 'edit' | 'delete'): string {
+  if (r.status === 409) return 'This thread is full — start a new comment.';
   if (r.status === 429) return 'You are commenting too fast. Wait a minute, then try again.';
   if (r.status === 400) return what === 'post'
     ? 'Comments are 1–2,000 characters. If you were replying, that comment may have just been deleted.'
@@ -143,14 +144,15 @@ export default function Comments({ articleId, slug }: { articleId: string; slug:
   }
 
   async function remove(node: CommentNode): Promise<string | null> {
-    const r = await blogApi(`/comments/${encodeURIComponent(articleId)}/${encodeURIComponent(node.id)}`, { method: 'DELETE', auth: true, timeoutMs: 8000 });
+    const r = await blogApi<{ deleted: boolean }>(`/comments/${encodeURIComponent(articleId)}/${encodeURIComponent(node.id)}`, { method: 'DELETE', auth: true, timeoutMs: 8000 });
     if (!r.ok) return signedOut(r) ? 'Please sign in again.' : problem(r, 'delete');
-    // With replies the API keeps a "[deleted]" placeholder; without, the comment is gone.
-    setItems((old) => (node.replies.length
+    // The API says whether it kept a "[deleted]" placeholder (the comment has replies, maybe ones not loaded here).
+    const kept = r.data?.deleted === true;
+    setItems((old) => (kept
       ? old.map((c) => (c.id === node.id ? { ...c, body: '', author: null, deleted: true, updatedAt: undefined } : c))
       : old.filter((c) => c.id !== node.id)));
     updateArticleStats(slug, (s) => ({ comments: Math.max(0, s.comments - 1) }));
-    focusNext.current = node.replies.length ? node.id : node.parentId ?? 'list';
+    focusNext.current = kept ? node.id : node.parentId ?? 'list';
     setOpen(null);
     setToast('Comment deleted');
     return null;
@@ -215,6 +217,8 @@ function CommentItem({ node, ctx }: { node: CommentNode; ctx: Ctx }) {
   const own = !!me && !node.deleted && node.author?.sub === me.sub;
   const is = (kind: NonNullable<Open>['kind']) => open?.kind === kind && open.id === node.id;
   const target = replyTarget(node, name);
+  // Parsed once per body, not on every re-render (a toast re-renders the whole list).
+  const html = useMemo(() => renderComment(node.body), [node.body]);
   return (
     <li className="py-5 first:pt-0">
       <article id={`comment-${node.id}`} tabIndex={-1} aria-label={node.deleted ? 'Deleted comment' : `Comment by ${name}`}
@@ -243,14 +247,18 @@ function CommentItem({ node, ctx }: { node: CommentNode; ctx: Ctx }) {
             {is('edit')
               ? <CommentForm label="Edit your comment" initial={node.body} submitLabel="Save" busyLabel="Saving…" autoFocus
                   onSubmit={(b) => ctx.edit(node.id, b)} onCancel={() => ctx.close(node.id)} />
-              : <div className={prose} dangerouslySetInnerHTML={{ __html: renderComment(node.body) }} />}
+              : <div className={prose} dangerouslySetInnerHTML={{ __html: html }} />}
             {!is('edit') && me && (
               <div className="mt-2 flex flex-wrap gap-x-4">
                 <button type="button" className={action} aria-expanded={is('reply')} onClick={() => setOpen(is('reply') ? null : { kind: 'reply', id: node.id })}>
                   Reply<span className="sr-only"> to {name}</span>
                 </button>
-                {own && <button type="button" className={action} onClick={() => setOpen({ kind: 'edit', id: node.id })}>Edit</button>}
-                {(own || admin) && <button type="button" className={action} onClick={() => setOpen({ kind: 'delete', id: node.id })}>Delete</button>}
+                {own && <button type="button" className={action} onClick={() => setOpen({ kind: 'edit', id: node.id })}>Edit<span className="sr-only"> your comment</span></button>}
+                {(own || admin) && (
+                  <button type="button" className={action} onClick={() => setOpen({ kind: 'delete', id: node.id })}>
+                    Delete<span className="sr-only">{own ? ' your comment' : ` comment by ${name}`}</span>
+                  </button>
+                )}
               </div>
             )}
             {is('delete') && <ConfirmDelete onConfirm={() => ctx.remove(node)} onCancel={() => ctx.close(node.id)} />}

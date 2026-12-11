@@ -39,6 +39,9 @@ const cleanText = (v: string, lines = false) =>
   v.replace(lines ? /(?![\u200C\u200D\n\t])[\p{Cc}\p{Cf}]/gu : /(?![\u200C\u200D])[\p{Cc}\p{Cf}]/gu, '').trim();
 const PER_MINUTE = 5, PER_DAY = 50; // comments per user (design §7)
 const parentSk = (sk: string) => sk.split('#').slice(0, -2).join('#'); // drop this comment's createdAt#id
+const rootSk = (sk: string) => sk.split('#').slice(0, 5).join('#'); // CMT#<rootCreatedAt>#<rootId>#<rootCreatedAt>#<rootId>
+/** Replies per thread (all levels), counted on the root, so a comments page holds at most 10 × 201 items. */
+const MAX_THREAD_REPLIES = 200;
 const likeKey = (id: string, sub: string) => ({ pk: `ART#${id}`, sk: `LIKE#${sub}` });
 const reasons = (x: unknown) => isName(x, 'TransactionCanceledException')
   ? ((x as { CancellationReasons?: { Code?: string }[] }).CancellationReasons ?? []).map((r) => r?.Code) : [];
@@ -229,8 +232,10 @@ export function makeUserHandler({ ddb, cognito, sns, tableName: TableName, userP
    * down to this one, so a Query returns whole threads in tree order. A reply to a level-3 comment becomes its sibling
    * (same parent, level 3; the client adds "@Name "). One transaction: the article is live, the comment, its CID#
    * pointer, STATS `comments + 1`, and for a reply the parent's `replies + 1` (which also proves the parent still
-   * exists). Rate limits count only requests that passed validation. The author alert goes out after the commit and
-   * never fails the request.
+   * exists) and the root's `threadReplies + 1` (at most 200, else 409; one update when the parent is the root).
+   * Rate limits count only requests that passed validation; the day counter only once the minute check passed, so
+   * refused bursts do not eat the daily allowance. The author alert goes out after the commit and never fails the
+   * request.
    */
   async function createComment(c: Claims, id: string, e: APIGatewayProxyEventV2): Promise<Res> {
     const b = commentBody(e);
@@ -241,10 +246,8 @@ export function makeUserHandler({ ddb, cognito, sns, tableName: TableName, userP
     if (pid && !target) return bad(); // missing, or from another article (pointers live under the article)
     if (!me) return err(403, 'forbidden'); // GET /me creates the profile at sign-in
     const t = now();
-    const [minute, day] = await Promise.all([
-      hit(ddb, TableName, 'cmt-min', c.sub, PER_MINUTE, 60, t), hit(ddb, TableName, 'cmt-day', c.sub, PER_DAY, 86_400, t),
-    ]);
-    if (!minute || !day) return err(429, 'rate_limited');
+    if (!(await hit(ddb, TableName, 'cmt-min', c.sub, PER_MINUTE, 60, t))
+      || !(await hit(ddb, TableName, 'cmt-day', c.sub, PER_DAY, 86_400, t))) return err(429, 'rate_limited');
     const at = new Date(t).toISOString(), cid = newId(t);
     const parent = !target ? undefined : target.depth >= LIMITS.commentDepth
       ? { sk: parentSk(target.sk), id: target.parentId as string, depth: target.depth - 1 }
@@ -261,16 +264,15 @@ export function makeUserHandler({ ddb, cognito, sns, tableName: TableName, userP
         { Put: { TableName, Item: item, ConditionExpression: 'attribute_not_exists(pk)' } },
         { Put: { TableName, Item: { ...cmtPtr(id, cid), cmtSk: item.sk }, ConditionExpression: 'attribute_not_exists(pk)' } },
         addStat(id, 'comments', 1),
-        ...(parent ? [{ Update: {
-          TableName, Key: { pk: item.pk, sk: parent.sk }, UpdateExpression: 'ADD replies :d', ConditionExpression: 'attribute_exists(pk)',
-          ExpressionAttributeValues: { ':d': 1 },
-        } }] : []),
+        ...(parent ? replyCounts(item.pk, parent.sk, 1) : []),
       ]);
     } catch (x) {
       const r = reasons(x);
       if (r[0] === 'ConditionalCheckFailed') return err(404, 'not_found');
-      if (r[4] === 'ConditionalCheckFailed') return bad(); // the parent was deleted meanwhile
-      throw x;
+      if (r[4] !== 'ConditionalCheckFailed' && r[5] !== 'ConditionalCheckFailed') throw x;
+      // the parent was deleted meanwhile (400), or the thread is full (409)
+      const root = await get({ pk: item.pk, sk: rootSk(parent!.sk) });
+      return root && (root.threadReplies ?? 0) >= MAX_THREAD_REPLIES ? err(409, 'conflict') : bad();
     }
     try {
       await sns.send(new PublishCommand({
@@ -283,12 +285,27 @@ export function makeUserHandler({ ddb, cognito, sns, tableName: TableName, userP
     return json(201, toComment(item, toPublicProfile(me)));
   }
 
-  /** Edit own comment only (an admin may delete, never edit, someone else's); sets updatedAt ("edited"). */
+  /**
+   * A reply's count updates: the parent's `replies` and the root's `threadReplies` (capped when adding). When the parent
+   * is the root they are one update: a transaction may touch an item only once.
+   */
+  function replyCounts(pk: string, parent: string, d: 1 | -1): Item[] {
+    const root = rootSk(parent);
+    const cap = d > 0 ? { cond: ' AND (attribute_not_exists(threadReplies) OR threadReplies < :max)', vals: { ':max': MAX_THREAD_REPLIES } } : { cond: '', vals: {} };
+    const upd = (sk: string, expr: string, cond: string, vals: Item) => ({ Update: {
+      TableName, Key: { pk, sk }, UpdateExpression: expr, ConditionExpression: `attribute_exists(pk)${cond}`, ExpressionAttributeValues: { ':d': d, ...vals },
+    } });
+    return parent === root
+      ? [upd(root, 'ADD replies :d, threadReplies :d', cap.cond, cap.vals)]
+      : [upd(parent, 'ADD replies :d', '', {}), upd(root, 'ADD threadReplies :d', cap.cond, cap.vals)];
+  }
+
+  /** Edit own comment only (an admin may delete, never edit, someone else's) on a live article; sets updatedAt ("edited"). */
   async function editComment(c: Claims, id: string, cid: string, e: APIGatewayProxyEventV2): Promise<Res> {
     const b = commentBody(e);
     if (!b) return bad();
-    const cm = await readComment(id, cid);
-    if (!cm || cm.deleted) return err(404, 'not_found');
+    const [a, cm] = await Promise.all([get(art(id)), readComment(id, cid)]);
+    if (!isLive(a) || !cm || cm.deleted) return err(404, 'not_found');
     if (cm.authorSub !== c.sub) return err(403, 'forbidden');
     try {
       const r = await ddb.send(new UpdateCommand({
@@ -306,9 +323,10 @@ export function makeUserHandler({ ddb, cognito, sns, tableName: TableName, userP
   }
 
   /**
-   * Owner or admin. With replies → kept as "[deleted]" (body cleared) so the thread stays readable; without → removed
-   * with its pointer, and its parent's `replies - 1`. STATS `comments - 1` either way. A reply that arrives between the
-   * read and the write fails the delete's condition: read again once and decide again.
+   * Owner or admin, also on an article that is no longer live. With replies → kept as "[deleted]" (body cleared) so the
+   * thread stays readable; without → removed with its pointer, its parent's `replies - 1` and its root's
+   * `threadReplies - 1`. STATS `comments - 1` either way. Answers `{ deleted }`: true = the placeholder was kept. A reply
+   * that arrives between the read and the write fails the delete's condition: read again once and decide again.
    * ponytail: a "[deleted]" comment whose last reply is later removed stays as an empty placeholder; purge it in the
    * same transaction if those ever pile up.
    */
@@ -318,8 +336,9 @@ export function makeUserHandler({ ddb, cognito, sns, tableName: TableName, userP
       if (!cm || cm.deleted) return err(404, 'not_found');
       if (cm.authorSub !== c.sub && !isAdmin(c)) return err(403, 'forbidden');
       const Key = { pk: cm.pk, sk: cm.sk };
+      const keep = (cm.replies ?? 0) > 0;
       try {
-        await transact((cm.replies ?? 0) > 0
+        await transact(keep
           ? [
             { Update: {
               TableName, Key, UpdateExpression: 'SET #d = :t, #b = :e', ConditionExpression: 'attribute_exists(pk) AND attribute_not_exists(#d)',
@@ -334,12 +353,9 @@ export function makeUserHandler({ ddb, cognito, sns, tableName: TableName, userP
             } },
             { Delete: { TableName, Key: cmtPtr(id, cid) } },
             addStat(id, 'comments', -1),
-            ...(cm.depth > 1 ? [{ Update: {
-              TableName, Key: { pk: cm.pk, sk: parentSk(cm.sk) }, UpdateExpression: 'ADD replies :d', ConditionExpression: 'attribute_exists(pk)',
-              ExpressionAttributeValues: { ':d': -1 },
-            } }] : []),
+            ...(cm.depth > 1 ? replyCounts(cm.pk, parentSk(cm.sk), -1) : []),
           ]);
-        return { statusCode: 204 };
+        return json(200, { deleted: keep });
       } catch (x) {
         if (attempt || reasons(x)[0] !== 'ConditionalCheckFailed') throw x;
       }

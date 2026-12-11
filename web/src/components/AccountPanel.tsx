@@ -72,7 +72,7 @@ function Profile() {
   );
 }
 
-/** An in-page confirm step (not window.confirm). Comments stay, shown as "Deleted user". */
+/** An in-page confirm step (not window.confirm). Comment text stays, shown as "Deleted user". */
 function DeleteAccount() {
   const [step, setStep] = useState<'idle' | 'confirm' | 'busy'>('idle');
   const [error, setError] = useState('');
@@ -93,8 +93,9 @@ function DeleteAccount() {
     <div className="mt-16 rounded-2xl border border-copper/40 p-6">
       <h2 className="font-display text-3xl">Delete my account</h2>
       <p className="mt-3 text-bone/80">
-        Deletes your profile, your likes and your sign-in. Your comments stay so threads keep making sense, shown as
-        &ldquo;Deleted user&rdquo;. Delete any comment you want gone first.
+        Deletes your profile, your likes and your sign-in. Your comments are not deleted: their text stays on the articles,
+        shown as &ldquo;Deleted user&rdquo;, so threads keep making sense. If you want a comment gone, delete it before you
+        delete your account.
       </p>
       {step === 'idle'
         ? <button ref={open} type="button" className={`mt-6 ${ghost}`} onClick={() => setStep('confirm')}>Delete my account</button>

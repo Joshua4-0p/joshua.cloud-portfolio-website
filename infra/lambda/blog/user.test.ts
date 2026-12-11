@@ -41,8 +41,11 @@ const condHolds = (u: Item, cur: Item | undefined) => {
   const c = String(u.ConditionExpression ?? '');
   if (c.includes('attribute_exists(pk)') && !cur) return false;
   if (c.includes('attribute_not_exists(#d)') && cur?.deleted) return false;
+  if (c.includes('threadReplies < :max') && (cur?.threadReplies ?? 0) >= u.ExpressionAttributeValues[':max']) return false;
   return true;
 };
+/** Runs once just before the next transaction is evaluated (to change the table between a read and a write). */
+let beforeTx: (() => void) | undefined;
 function applyUpdate(u: Item): Item {
   const cur = table.get(k(u.Key)) ?? { ...u.Key };
   const names = u.ExpressionAttributeNames ?? {}, vals = u.ExpressionAttributeValues ?? {};
@@ -51,7 +54,8 @@ function applyUpdate(u: Item): Item {
   for (const a of set.split(', ').filter(Boolean)) { const [f, v] = a.split(' = '); cur[n(f)] = vals[v]; }
   const rm = /REMOVE (.*?)(?= SET | ADD |$)/.exec(u.UpdateExpression)?.[1] ?? '';
   for (const f of rm.split(', ').filter(Boolean)) delete cur[n(f)];
-  for (const m of u.UpdateExpression.matchAll(/ADD (#?\w+) (:\w+)/g)) cur[n(m[1])] = (cur[n(m[1])] ?? 0) + vals[m[2]];
+  const add = /ADD (.*?)(?= SET | REMOVE |$)/.exec(u.UpdateExpression)?.[1] ?? '';
+  for (const a of add.split(', ').filter(Boolean)) { const [f, v] = a.split(' '); cur[n(f)] = (cur[n(f)] ?? 0) + vals[v]; }
   table.set(k(cur), cur);
   return cur;
 }
@@ -59,6 +63,7 @@ function applyUpdate(u: Item): Item {
 beforeEach(() => {
   ddbMock.reset(); cip.reset(); snsMock.reset();
   clock = T0;
+  beforeTx = undefined;
   table = new Map();
   ddbMock.on(GetCommand).callsFake((i) => ({ Item: table.get(k(i.Key)) }));
   ddbMock.on(PutCommand).callsFake((i) => {
@@ -78,6 +83,9 @@ beforeEach(() => {
   // Honours each item's condition (ConditionCheck = the article is live, Put = attribute_not_exists, Delete =
   // attribute_exists [and no replies], Update = its condition) and cancels with per-item reasons, as DynamoDB does.
   ddbMock.on(TransactWriteCommand).callsFake((i) => {
+    const hook = beforeTx;
+    beforeTx = undefined;
+    hook?.();
     const items = i.TransactItems as Item[];
     const holds = (t: Item) => {
       if (t.ConditionCheck) { const a = table.get(k(t.ConditionCheck.Key)); return a?.status === 'published' && !!a.published && !!a.slug; }
@@ -455,7 +463,7 @@ describe('comments', () => {
   it('admin can delete any comment (but not edit it)', async () => {
     const mine = await add('mine');
     expect((await patch(mine.id, { body: 'admin edit' }, OTHER, '[admin]')).status).toBe(403);
-    expect((await del(mine.id, OTHER, '[admin]')).status).toBe(204);
+    expect(await del(mine.id, OTHER, '[admin]')).toEqual({ status: 200, body: { deleted: false } });
     expect(byId(mine.id)).toBeUndefined();
     expect(count()).toBe(0);
   });
@@ -468,7 +476,7 @@ describe('comments', () => {
     expect(r.body).toMatchObject({ id: mine.id, body: 'second', createdAt: mine.createdAt, updatedAt: new Date(clock).toISOString(), author: { name: 'Ada' } });
     expect((await patch(mine.id, { body: '' })).status).toBe(400);
     const reply = await add('reply', mine.id, OTHER);
-    expect((await del(mine.id)).status).toBe(204); // has a reply: kept as [deleted]
+    expect(await del(mine.id)).toEqual({ status: 200, body: { deleted: true } }); // has a reply: kept as [deleted]
     expect((await patch(mine.id, { body: 'back' })).status).toBe(404);
     expect((await patch('01JZZZZZZZZZZZZZZZZZZZZZZZ', { body: 'x' })).status).toBe(404);
     expect(byId(reply.id)!.body).toBe('reply');
@@ -478,17 +486,68 @@ describe('comments', () => {
     const root = await add('root');
     const reply = await add('reply', root.id, OTHER);
     expect(count()).toBe(2);
-    expect((await del(root.id)).status).toBe(204);
+    expect(await del(root.id)).toEqual({ status: 200, body: { deleted: true } });
     expect(byId(root.id)).toMatchObject({ deleted: true, body: '' });
     expect(byId(reply.id)).toBeDefined();
     expect(count()).toBe(1);
     expect((await del(root.id)).status).toBe(404); // already deleted
     // the reply has none: removed outright, with its pointer, and the parent's reply count goes down
-    expect((await del(reply.id, OTHER)).status).toBe(204);
+    expect(await del(reply.id, OTHER)).toEqual({ status: 200, body: { deleted: false } });
     expect(byId(reply.id)).toBeUndefined();
     expect(table.has(`ART#${ART}|CID#${reply.id}`)).toBe(false);
     expect(byId(root.id)!.replies).toBe(0);
     expect(count()).toBe(0);
+  });
+
+  it('the refused 6th post does not use up the daily allowance (minute counter first)', async () => {
+    for (let i = 0; i < 5; i++) expect((await post({ body: `c${i}` })).status).toBe(201);
+    expect((await post({ body: 'c5' })).status).toBe(429);
+    expect(table.get(`RL#cmt-day#${ME}|${Math.floor(T0 / 86_400_000) * 86_400}`)!.n).toBe(5);
+  });
+
+  it('a thread holds at most 200 replies (all levels): the 201st → 409 conflict, no write', async () => {
+    const root = await add('root');
+    const two = await add('two', root.id, OTHER);
+    const three = await add('three', two.id);
+    expect(byId(root.id)!.threadReplies).toBe(2);
+    byId(root.id)!.threadReplies = 200;
+    const before = stored().length;
+    for (const parentId of [root.id, two.id, three.id]) {
+      expect(await post({ body: 'one too many', parentId }, OTHER)).toEqual({ status: 409, body: { error: 'conflict' } });
+    }
+    expect(stored()).toHaveLength(before);
+    expect(count()).toBe(3);
+    expect(byId(two.id)!.replies).toBe(1);
+    // a removed reply frees its place
+    byId(root.id)!.threadReplies = 2;
+    expect((await del(three.id)).status).toBe(200);
+    expect(byId(root.id)!.threadReplies).toBe(1);
+    expect((await del(two.id, OTHER)).status).toBe(200);
+    expect(byId(root.id)).toMatchObject({ threadReplies: 0, replies: 0 });
+  });
+
+  it('editing a comment on an article that is no longer live → 404; deleting it still works', async () => {
+    const mine = await add('mine');
+    put(live({ status: 'unlisted' }));
+    expect((await patch(mine.id, { body: 'late edit' })).status).toBe(404);
+    expect(byId(mine.id)!.body).toBe('mine');
+    expect((await del(mine.id)).status).toBe(200);
+  });
+
+  it('a reply that arrives between the read and the delete: read again, keep a [deleted] placeholder', async () => {
+    const root = await add('root');
+    beforeTx = () => { byId(root.id)!.replies = 1; }; // as if a reply was committed just now
+    expect(await del(root.id)).toEqual({ status: 200, body: { deleted: true } });
+    expect(byId(root.id)).toMatchObject({ deleted: true, body: '' });
+    expect(ddbMock.commandCalls(TransactWriteCommand).length).toBe(3); // the post, the refused delete, the soft delete
+  });
+
+  it('a parent deleted between the read and the write → 400, nothing written', async () => {
+    const root = await add('root');
+    beforeTx = () => { table.delete(`ART#${ART}|${byId(root.id)!.sk}`); };
+    expect((await post({ body: 'too late', parentId: root.id }, OTHER)).status).toBe(400);
+    expect(stored()).toHaveLength(0);
+    expect(count()).toBe(1);
   });
 
   it('a malformed id is 400; no token is 401', async () => {

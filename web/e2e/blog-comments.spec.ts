@@ -17,7 +17,7 @@ async function commentsApi(page: Page) {
   let clock = Date.parse('2026-12-01T10:00:00Z');
   let seq = 0;
   const db = {
-    items: [] as Stored[], failList: false, failPage: false, failPost: 0,
+    items: [] as Stored[], failList: false, failPage: false, failPost: 0, postError: { status: 429, error: 'rate_limited' },
     calls: [] as { call: string; auth?: string; search: string; body?: { body?: string; parentId?: string } }[],
     /** Stores a comment as the API would; returns it. */
     add(body: string, authorSub = SUB, parent?: Stored): Stored {
@@ -55,7 +55,7 @@ async function commentsApi(page: Page) {
       return ok({ items, ...(from + 10 < roots.length ? { cursor: String(from + 10) } : {}) });
     }
     if (call === `POST /blog/articles/${ID}/comments`) {
-      if (db.failPost) { db.failPost--; return ok({ error: 'rate_limited' }, 429); }
+      if (db.failPost) { db.failPost--; return ok({ error: db.postError.error }, db.postError.status); }
       const parent = body.parentId ? db.items.find((c) => c.id === body.parentId) : undefined;
       if (body.parentId && !parent) return ok({ error: 'invalid' }, 400);
       return ok(dto(db.add(body.body, caller(auth).sub, parent)), 201);
@@ -72,9 +72,10 @@ async function commentsApi(page: Page) {
         return ok(dto(c));
       }
       if (c.authorSub !== who.sub && !admin) return ok({ error: 'forbidden' }, 403);
-      if (db.items.some((x) => x.parentId === c.id)) Object.assign(c, { deleted: true, body: '' });
+      const keep = db.items.some((x) => x.parentId === c.id);
+      if (keep) Object.assign(c, { deleted: true, body: '' });
       else db.items.splice(db.items.indexOf(c), 1);
-      return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*' } });
+      return ok({ deleted: keep });
     }
     return ok({ error: 'not_found' }, 404);
   });
@@ -163,7 +164,8 @@ test('edit own shows edited', async ({ page }) => {
   await expect(bo.getByRole('button', { name: 'Edit' })).toHaveCount(0);
   await expect(bo.getByRole('button', { name: 'Delete' })).toHaveCount(0);
   const mine = comment(page, 'Mine to fix');
-  await mine.getByRole('button', { name: 'Edit' }).click();
+  await expect(mine.getByRole('button', { name: 'Delete your comment' })).toBeVisible(); // actions name their comment
+  await mine.getByRole('button', { name: 'Edit your comment' }).click();
   const edit = box(page, 'Edit your comment');
   await expect(edit).toBeFocused();
   await expect(edit).toHaveValue('Mine to fix');
@@ -211,6 +213,32 @@ test('delete own with replies shows [deleted]', async ({ page }) => {
   await expect(section(page).getByRole('heading', { level: 2 })).toHaveText('1 comment');
 });
 
+test('delete follows the server: a reply the page has not loaded keeps a [deleted] placeholder', async ({ page }) => {
+  await seedSession(page);
+  const db = await commentsApi(page);
+  const root = db.add('Looks alone here');
+  await open(page);
+  await expect(comment(page, 'Looks alone here')).toBeVisible();
+  db.add('A reply posted meanwhile', BO, root); // the page has not seen it
+  await comment(page, 'Looks alone here').getByRole('button', { name: 'Delete your comment' }).click();
+  await section(page).getByRole('group', { name: 'Confirm delete' }).getByRole('button', { name: 'Delete' }).click();
+  await expect(section(page).getByRole('article', { name: 'Deleted comment' })).toHaveText('[deleted]');
+});
+
+test('a full thread says so', async ({ page }) => {
+  await seedSession(page);
+  const db = await commentsApi(page);
+  db.add('A busy thread', BO);
+  db.failPost = 1;
+  db.postError = { status: 409, error: 'conflict' };
+  await open(page);
+  await comment(page, 'A busy thread').getByRole('button', { name: 'Reply to Bo Diallo' }).click();
+  await box(page, 'Reply to Bo Diallo').fill('Me too');
+  await section(page).getByRole('button', { name: 'Post reply' }).click();
+  await expect(section(page).getByRole('alert').filter({ hasText: 'This thread is full — start a new comment.' })).toBeVisible();
+  await expect(box(page, 'Reply to Bo Diallo')).toHaveValue('Me too');
+});
+
 test('signed-out user reads threads and sees Sign in to comment', async ({ page }) => {
   const db = await commentsApi(page);
   const root = db.add('A public thread');
@@ -235,7 +263,7 @@ test('admin sees Delete (not Edit) on someone else\'s comment', async ({ page })
   await open(page);
   const spam = comment(page, 'Spam from Bo');
   await expect(spam.getByRole('button', { name: 'Edit' })).toHaveCount(0);
-  await spam.getByRole('button', { name: 'Delete' }).click();
+  await spam.getByRole('button', { name: 'Delete comment by Bo Diallo' }).click();
   await section(page).getByRole('group', { name: 'Confirm delete' }).getByRole('button', { name: 'Delete' }).click();
   await expect(spam).toHaveCount(0);
   await expect(section(page)).toContainText('No comments yet');
@@ -284,6 +312,24 @@ test('a refused comment is announced and the text is kept', async ({ page }) => 
   await expect(box(page, 'Add a comment')).toHaveValue('Not lost');
   await section(page).getByRole('button', { name: 'Post comment' }).click();
   await expect(comment(page, 'Not lost')).toBeVisible();
+});
+
+test('if the comments code fails to load, Try again keeps focus and then loads it', async ({ page }) => {
+  const db = await commentsApi(page);
+  db.add('Second chance');
+  let block = true;
+  await page.route(/\/_next\/static\/chunks\/.*\.js/, async (route) => {
+    const r = await route.fetch();
+    const body = await r.text();
+    return block && body.includes('start the conversation') ? route.abort() : route.fulfill({ response: r, body });
+  });
+  await open(page);
+  const retry = section(page).getByRole('button', { name: 'Try again' });
+  await retry.focus();
+  block = false;
+  await page.keyboard.press('Enter');
+  await expect(comment(page, 'Second chance')).toBeVisible();
+  await expect(section(page)).toBeFocused();
 });
 
 test('a #comment-<id> link loads the comments at once and scrolls to that comment', async ({ page }) => {
