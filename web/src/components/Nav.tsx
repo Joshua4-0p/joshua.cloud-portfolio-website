@@ -1,7 +1,10 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { usePathname } from 'next/navigation';
 import Emblem from './Emblem';
+import SignInButton from './blog/SignInButton';
+import { Avatar } from './blog/ProfileCard';
+import { parseSessionHint, readSessionEntry, subscribeSession } from '@/lib/session-hint';
 
 export const NAV_LINKS = [
   { label: 'ABOUT', href: '#about' },
@@ -11,6 +14,24 @@ export const NAV_LINKS = [
   { label: 'BLOG', href: '/blog/' },
   { label: 'CONTACT', href: '#contact' },
 ];
+
+/**
+ * Signed out: "Sign in". Signed in: the avatar, linking to /account/. Read synchronously from the stored session
+ * (ruling R7-5: no sign-in library on public pages). The server render is signed out; the slot has a fixed size so
+ * swapping to the avatar after hydration shifts nothing.
+ */
+function AccountItem({ menu = false }: { menu?: boolean }) {
+  const hint = parseSessionHint(useSyncExternalStore(subscribeSession, readSessionEntry, () => null));
+  if (menu) {
+    const cls = 'flex items-center gap-3 font-mono text-sm tracking-wider text-bone transition-colors hover:text-copper-hi';
+    return hint
+      ? <a href="/account/" className={cls}><Avatar name={hint.name} picture={hint.picture} className="h-8 w-8 text-xs" />YOUR ACCOUNT</a>
+      : <SignInButton className={cls}><span aria-hidden="true">[ </span>SIGN IN<span aria-hidden="true"> ]</span></SignInButton>;
+  }
+  return hint
+    ? <a href="/account/" className="flex w-full justify-center rounded-full hover:opacity-85"><Avatar name={hint.name} picture={hint.picture} className="h-6 w-6 text-[10px]" /><span className="sr-only">Your account</span></a>
+    : <SignInButton className="w-full whitespace-nowrap text-bone/85 transition-colors hover:text-copper-hi"><span aria-hidden="true">[ </span>SIGN IN<span aria-hidden="true"> ]</span></SignInButton>;
+}
 
 export default function Nav() {
   const [collapsed, setCollapsed] = useState(false);
@@ -63,6 +84,8 @@ export default function Nav() {
                 </a>
               </li>
             ))}
+            {/* From lg only: at md the six links already fill the row (the menu has it there). */}
+            <li className="hidden w-[12ch] items-center lg:flex"><AccountItem /></li>
           </ul>
         </nav>
       </header>
@@ -118,6 +141,7 @@ export default function Nav() {
               </li>
             ))}
           </ul>
+          <div className="mt-8"><AccountItem menu /></div>
         </div>
       )}
     </>

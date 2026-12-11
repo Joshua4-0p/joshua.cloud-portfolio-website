@@ -235,7 +235,7 @@ describe('BlogStack', { timeout: 30_000 }, () => { // each new BlogStack bundles
 
   it('alarms (design §10): Errors >= 1 in 5 min on both blog Lambdas, 5xx >= 1 in 5 min on both APIs, to OpsAlerts', () => {
     const alarms = Object.values(t.findResources('AWS::CloudWatch::Alarm')).map((a: any) => a.Properties);
-    expect(alarms).toHaveLength(4);
+    expect(alarms).toHaveLength(6);
     const ref = (prefix: string) => (v: any) => JSON.stringify(v).includes(prefix);
     const lambdas = Object.keys(t.findResources('AWS::Lambda::Function'));
     const apiIds = Object.keys(apis());
@@ -251,7 +251,54 @@ describe('BlogStack', { timeout: 30_000 }, () => { // each new BlogStack bundles
       `AWS/ApiGateway 5xx ${apiIds.find((id) => id.startsWith('BlogApi'))}`,
       `AWS/Lambda Errors ${lambdas.find((id) => id.startsWith('BlogAdminFn'))}`,
       `AWS/Lambda Errors ${lambdas.find((id) => id.startsWith('BlogPublicFn'))}`,
+      `AWS/Lambda Errors ${lambdas.find((id) => id.startsWith('BlogUserFn'))}`,
+      `AWS/Lambda Errors ${lambdas.find((id) => id.startsWith('BlogPreSignUpFn'))}`,
     ].sort());
+  });
+
+  const stmtsOf = (prefix: string) => {
+    const fn = Object.entries(t.findResources('AWS::Lambda::Function')).find(([id]) => id.startsWith(prefix))!;
+    const role = fn[1].Properties.Role['Fn::GetAtt'][0];
+    return Object.values(t.findResources('AWS::IAM::Policy'))
+      .filter((p: any) => p.Properties.Roles.some((r: any) => r.Ref === role))
+      .flatMap((p: any) => p.Properties.PolicyDocument.Statement) as any[];
+  };
+  const POOL_ARN = { 'Fn::Join': ['', ['arn:', { Ref: 'AWS::Partition' }, ':cognito-idp:us-east-1:123456789012:userpool/us-east-1_PDZIZtYgE']] };
+  const readOnly = /^dynamodb:(BatchGetItem|GetItem|Query|Scan|ConditionCheckItem|DescribeTable|GetRecords|GetShardIterator)$/;
+
+  it('blog-user serves GET/PUT/DELETE /me with the site authorizer; GET /users/{sub} is public on blog-public', () => {
+    const site = Object.entries(apis()).find(([, a]) => a.Properties.Name === 'blog-api')![0];
+    const routes = Object.values(t.findResources('AWS::ApiGatewayV2::Route')).map((r: any) => r.Properties).filter((r) => r.ApiId.Ref === site);
+    for (const key of ['GET /me', 'PUT /me', 'DELETE /me']) expect(routes.find((x) => x.RouteKey === key)?.AuthorizationType, key).toBe('JWT');
+    expect(routes.find((x) => x.RouteKey === 'GET /users/{sub}')?.AuthorizationType ?? 'NONE').toBe('NONE');
+    t.hasResourceProperties('AWS::Lambda::Function', { Environment: { Variables: { TABLE_NAME: Match.anyValue(), USER_POOL_ID: 'us-east-1_PDZIZtYgE' } } });
+  });
+
+  it('blog-user (R7-11, R7-2): reads the table, writes only USER#/ART#/RL# items, AdminGetUser/AdminDeleteUser on the pool', () => {
+    const stmts = stmtsOf('BlogUserFn');
+    const writes = stmts.filter((s) => [s.Action].flat().some((a: string) => /^dynamodb:(PutItem|UpdateItem|DeleteItem)$/.test(a)));
+    expect(writes).toHaveLength(1);
+    expect([writes[0].Action].flat().sort()).toEqual(['dynamodb:DeleteItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem']);
+    expect(writes[0].Condition).toEqual({ 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['USER#*', 'ART#*', 'RL#*'] } });
+    const idp = stmts.filter((s) => [s.Action].flat().some((a: string) => a.startsWith('cognito-idp:')));
+    expect(idp).toEqual([expect.objectContaining({ Action: ['cognito-idp:AdminGetUser', 'cognito-idp:AdminDeleteUser'], Resource: POOL_ARN })]);
+    for (const a of stmts.flatMap((s) => [s.Action].flat()).filter((a) => !/^(dynamodb:(PutItem|UpdateItem|DeleteItem)|cognito-idp:Admin(Get|Delete)User)$/.test(a))) {
+      expect(a).toMatch(readOnly);
+    }
+  });
+
+  it('presignup (R7-1): ListUsers + AdminLinkProviderForUser on the pool only, invocable by Cognito for this pool, ARN output', () => {
+    const stmts = stmtsOf('BlogPreSignUpFn');
+    expect(stmts.filter((s) => !JSON.stringify(s.Action).includes('logs:'))).toEqual([
+      expect.objectContaining({ Action: ['cognito-idp:ListUsers', 'cognito-idp:AdminLinkProviderForUser'], Resource: POOL_ARN }),
+    ]);
+    t.hasResourceProperties('AWS::Lambda::Permission', {
+      Action: 'lambda:InvokeFunction', Principal: 'cognito-idp.amazonaws.com', SourceArn: POOL_ARN,
+      FunctionName: { 'Fn::GetAtt': [Match.stringLikeRegexp('^BlogPreSignUpFn'), 'Arn'] },
+    });
+    t.hasOutput('PreSignUpFnArn', { Value: { 'Fn::GetAtt': [Match.stringLikeRegexp('^BlogPreSignUpFn'), 'Arn'] } });
+    // never attached by CloudFormation: UpdateUserPool from a custom resource would reset the pool's other settings
+    t.resourceCountIs('Custom::AWS', 0);
   });
 
   it('adminUrl is required', () => {

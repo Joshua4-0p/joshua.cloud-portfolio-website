@@ -74,7 +74,7 @@ test('privacy page lists what is stored', async ({ page, request }) => {
 
 test('/account/ signed out offers Sign in, is noindex and self-canonical; robots.txt names no admin path', async ({ page, request }) => {
   await page.goto('/account/');
-  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('button', { name: 'Sign in' })).toBeVisible();
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex');
   await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', /\/account\/$/);
   const robots = await (await request.get('/robots.txt')).text();

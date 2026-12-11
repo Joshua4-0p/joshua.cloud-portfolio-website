@@ -1,0 +1,162 @@
+import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
+import { DynamoDBDocumentClient, GetCommand, PutCommand, UpdateCommand, DeleteCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
+import { CognitoIdentityProviderClient, AdminGetUserCommand, AdminDeleteUserCommand } from '@aws-sdk/client-cognito-identity-provider';
+import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from 'aws-lambda';
+import { json, parseJson, claims, routeKey, type Claims } from './http';
+import { userKey, statsKey } from './keys';
+import { LIMITS } from '../../../web/src/lib/blog/rules';
+import type { MyProfile } from '../../../web/src/lib/blog/types';
+
+export interface UserDeps {
+  ddb: DynamoDBDocumentClient;
+  cognito: CognitoIdentityProviderClient;
+  tableName: string;
+  userPoolId: string;
+  now?: () => number;
+}
+
+type Item = Record<string, any>;
+type Res = APIGatewayProxyResultV2;
+
+const MAX_BODY = 8 * 1024;
+const TEXT_FIELDS = ['name', 'headline', 'profession', 'role', 'country', 'city'] as const;
+const err = (status: number, error: string) => json(status, { error });
+const bad = () => err(400, 'invalid');
+const isName = (e: unknown, name: string) => (e as Error | undefined)?.name === name;
+
+function toMe(p: Item): MyProfile {
+  const out: MyProfile = { sub: p.sub, name: p.name, email: p.email ?? '', emailPublic: p.emailPublic === true };
+  for (const f of ['picture', 'headline', 'profession', 'role', 'country', 'city'] as const) if (p[f]) out[f] = p[f];
+  return out;
+}
+
+/** blog-user: the caller's own profile. `sub` always comes from the JWT, never from the body. */
+export function makeUserHandler({ ddb, cognito, tableName: TableName, userPoolId: UserPoolId, now = Date.now }: UserDeps) {
+  const getProfile = async (sub: string) => (await ddb.send(new GetCommand({ TableName, Key: userKey(sub), ConsistentRead: true }))).Item;
+
+  /** Access tokens carry no name/email/picture (ruling R7-2): the first call reads them from the Cognito user. */
+  async function getMe(c: Claims): Promise<Res> {
+    const existing = await getProfile(c.sub);
+    if (existing) return json(200, toMe(existing));
+    if (!c.username) return err(401, 'unauthorized');
+    const u = await cognito.send(new AdminGetUserCommand({ UserPoolId, Username: c.username })).catch((x) => {
+      if (isName(x, 'UserNotFoundException')) return null; // deleted, with an access token that has not expired yet
+      throw x;
+    });
+    if (!u) return err(401, 'unauthorized');
+    const a = Object.fromEntries((u.UserAttributes ?? []).map((x) => [x.Name, x.Value ?? '']));
+    const item: Item = {
+      ...userKey(c.sub), sub: c.sub,
+      name: (a.name ?? '').slice(0, LIMITS.profileChars).trim() || 'Reader',
+      ...(/^https:\/\//.test(a.picture ?? '') ? { picture: a.picture } : {}),
+      provider: /"providerName"\s*:\s*"Google"/i.test(a.identities ?? '') ? 'google' : 'email',
+      email: a.email ?? '', emailPublic: false, createdAt: new Date(now()).toISOString(),
+    };
+    try {
+      await ddb.send(new PutCommand({ TableName, Item: item, ConditionExpression: 'attribute_not_exists(pk)' }));
+    } catch (x) {
+      if (!isName(x, 'ConditionalCheckFailedException')) throw x;
+      return json(200, toMe((await getProfile(c.sub))!)); // a parallel first call won the race
+    }
+    return json(200, { ...toMe(item), created: true });
+  }
+
+  async function putMe(c: Claims, e: APIGatewayProxyEventV2): Promise<Res> {
+    const body = parseJson<Item>(e, MAX_BODY);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return bad();
+    const set: Item = {}, remove: string[] = [];
+    for (const f of TEXT_FIELDS) {
+      const v = body[f];
+      if (v === undefined) continue;
+      if (typeof v !== 'string') return bad();
+      const clean = v.replace(/\p{Cc}/gu, '').trim();
+      if (clean.length > LIMITS.profileChars || (f === 'name' && !clean)) return bad();
+      if (clean) set[f] = clean; else remove.push(f);
+    }
+    if (body.emailPublic !== undefined) {
+      if (typeof body.emailPublic !== 'boolean') return bad();
+      set.emailPublic = body.emailPublic;
+    }
+    const keys = [...Object.keys(set), ...remove];
+    if (!keys.length) {
+      const p = await getProfile(c.sub);
+      return p ? json(200, toMe(p)) : err(404, 'not_found');
+    }
+    const n = (f: string) => `#${f}`;
+    const expr = [
+      Object.keys(set).length ? `SET ${Object.keys(set).map((f) => `${n(f)} = :${f}`).join(', ')}` : '',
+      remove.length ? `REMOVE ${remove.map(n).join(', ')}` : '',
+    ].filter(Boolean).join(' ');
+    try {
+      const r = await ddb.send(new UpdateCommand({
+        TableName, Key: userKey(c.sub), UpdateExpression: expr, ConditionExpression: 'attribute_exists(pk)',
+        ExpressionAttributeNames: Object.fromEntries(keys.map((f) => [n(f), f])),
+        ...(Object.keys(set).length ? { ExpressionAttributeValues: Object.fromEntries(Object.entries(set).map(([f, v]) => [`:${f}`, v])) } : {}),
+        ReturnValues: 'ALL_NEW',
+      }));
+      return json(200, toMe(r.Attributes!));
+    } catch (x) {
+      if (isName(x, 'ConditionalCheckFailedException')) return err(404, 'not_found'); // GET /me creates it first
+      throw x;
+    }
+  }
+
+  /**
+   * Data first, the Cognito user last, so a failure part-way can simply be retried. Each like is removed with its
+   * count decrement in one transaction; a like already gone (a stale GSI entry on retry) cancels its transaction and is
+   * skipped. Comments stay: with no profile their author shows as "Deleted user".
+   */
+  async function deleteMe(c: Claims): Promise<Res> {
+    if (!c.username) return err(401, 'unauthorized');
+    const likes: Item[] = [];
+    let ExclusiveStartKey: Item | undefined;
+    do {
+      const r = await ddb.send(new QueryCommand({
+        TableName, IndexName: 'GSI1', KeyConditionExpression: 'gsi1pk = :pk AND begins_with(gsi1sk, :sk)',
+        ExpressionAttributeValues: { ':pk': `USER#${c.sub}`, ':sk': 'LIKE#' }, ExclusiveStartKey,
+      }));
+      likes.push(...(r.Items ?? []));
+      ExclusiveStartKey = r.LastEvaluatedKey;
+    } while (ExclusiveStartKey);
+    for (const l of likes) {
+      try {
+        await ddb.send(new TransactWriteCommand({ TransactItems: [
+          { Delete: { TableName, Key: { pk: l.pk, sk: l.sk }, ConditionExpression: 'attribute_exists(pk)' } },
+          { Update: { TableName, Key: statsKey(String(l.pk).slice(4)), UpdateExpression: 'ADD likes :d', ExpressionAttributeValues: { ':d': -1 } } },
+        ] }));
+      } catch (x) {
+        if (!isName(x, 'TransactionCanceledException')) throw x;
+      }
+    }
+    await ddb.send(new DeleteCommand({ TableName, Key: userKey(c.sub) }));
+    try {
+      await cognito.send(new AdminDeleteUserCommand({ UserPoolId, Username: c.username }));
+    } catch (x) {
+      if (!isName(x, 'UserNotFoundException')) throw x;
+    }
+    return { statusCode: 204 };
+  }
+
+  return async (e: APIGatewayProxyEventV2): Promise<Res> => {
+    try {
+      const c = claims(e);
+      if (!c) return err(401, 'unauthorized');
+      switch (routeKey(e)) {
+        case 'GET /me': return await getMe(c);
+        case 'PUT /me': return await putMe(c, e);
+        case 'DELETE /me': return await deleteMe(c);
+        default: return err(404, 'not_found');
+      }
+    } catch (x) {
+      console.error(x);
+      return err(500, 'internal');
+    }
+  };
+}
+
+export const handler = makeUserHandler({
+  ddb: DynamoDBDocumentClient.from(new DynamoDBClient({})),
+  cognito: new CognitoIdentityProviderClient({}),
+  tableName: process.env.TABLE_NAME!,
+  userPoolId: process.env.USER_POOL_ID!,
+});

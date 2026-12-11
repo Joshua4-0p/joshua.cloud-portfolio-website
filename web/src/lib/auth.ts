@@ -2,8 +2,8 @@
 // Storage (spec §8.6): oidc-client-ts keeps the whole User (ID/access/refresh tokens) as one localStorage entry so the
 // session survives tabs and visits; Cognito refresh-token rotation is on. Tokens are written nowhere else.
 import { ErrorResponse, UserManager, WebStorageStateStore, type User } from 'oidc-client-ts';
-
-export const ISSUER = 'https://cognito-idp.us-east-1.amazonaws.com/us-east-1_PDZIZtYgE';
+import { ISSUER } from './session-hint';
+export { ISSUER };
 const isAdminSite = () => process.env.NEXT_PUBLIC_SITE_TARGET === 'admin';
 const clientId = () => process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID ?? '';
 const domain = () => `https://${process.env.NEXT_PUBLIC_COGNITO_DOMAIN}`;

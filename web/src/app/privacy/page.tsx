@@ -7,7 +7,7 @@ import Footer from '@/components/sections/Footer';
 import SoundPill from '@/components/SoundPill';
 
 // Plain-language privacy notice (blog design §6, §8.6, §9, §10). Every statement must match what the code does.
-const UPDATED = '10 Dec 2026';
+const UPDATED = '11 Dec 2026';
 const title = `Privacy — ${profile.name}`;
 const description = 'What this site stores about you, where it is kept and how to delete it. No analytics, no ad trackers, no third-party scripts.';
 
@@ -66,12 +66,15 @@ export default function PrivacyPage() {
             </p>
 
             <H2>Accounts, comments, likes and subscriptions</H2>
-            <p>These are being added to the blog. What follows is how each one works as it becomes available.</p>
+            <p>Accounts work as described here. Comments, likes and subscriptions are being added and work as described as each becomes available.</p>
             <p>
               <strong className="text-bone">Accounts.</strong> You sign in with Google, through Amazon Cognito. From Google the site
-              receives your name, your email address and your profile picture. You can add a headline, profession, role, country
-              and city if you want to; all of them are optional and you can change them later. Your email stays private unless you
-              choose to show it on your profile. Profile pictures are loaded from Google&apos;s servers.
+              receives your name, your email address and your profile picture. Your profile keeps those, how you signed in and
+              when the profile was created. You can add a headline, profession, current position, country and city if you want
+              to; all of them are optional and you can change them later on your account page. Anyone who opens your profile card
+              sees your name, picture, headline, profession, current position and country, never your city, and your email only
+              if you turn on &ldquo;Show my email on my profile&rdquo; (off by default). Profile pictures are loaded from
+              Google&apos;s servers.
             </p>
             <p>
               <strong className="text-bone">Comments and likes</strong> are public and show your name and headline. You can edit
@@ -88,7 +91,7 @@ export default function PrivacyPage() {
 
             <H2>Deleting your data</H2>
             <ul>
-              <li>Delete your account from <Link className={link} href="/account/">your account page</Link> (as accounts launch): your profile is deleted, and your comments show as &ldquo;Deleted user&rdquo;.</li>
+              <li>Delete your account from <Link className={link} href="/account/">your account page</Link> : your profile, your likes and your sign-in are deleted, and your comments show as &ldquo;Deleted user&rdquo;.</li>
               <li>Unsubscribe with the link in any email, or remove yourself entirely from your subscription preferences.</li>
               <li>Or email me at {mail} and I will delete what the site holds about you.</li>
               <li>To delete what is kept only in your browser, clear this site&apos;s data in your browser settings.</li>

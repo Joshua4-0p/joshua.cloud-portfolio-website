@@ -12,6 +12,10 @@ describe('http', () => {
     expect(claims(ev({ sub: 'u1' }))!.groups).toEqual([]);
     expect(claims(ev(null))).toBeNull();
   });
+  it('claims reads the access-token username (R7-2)', () => {
+    expect(claims(ev({ sub: 'u1', username: 'Google_123' }))!.username).toBe('Google_123');
+    expect(claims(ev({ sub: 'u1', 'cognito:username': 'ada' }))!.username).toBe('ada');
+  });
   it('parseJson rejects bodies over maxBytes and non-JSON', () => {
     expect(parseJson(ev(null, '{"a":1}'), 100)).toEqual({ a: 1 });
     expect(parseJson(ev(null, '{"a":"' + 'x'.repeat(50) + '"}'), 10)).toBeNull();

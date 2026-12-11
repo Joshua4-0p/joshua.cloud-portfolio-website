@@ -6,7 +6,7 @@ import Footer from '@/components/sections/Footer';
 import SoundPill from '@/components/SoundPill';
 import AccountPanel from '@/components/AccountPanel';
 
-// Sign-in callback and signed-in state. Profile fields arrive in Phase 7.
+// Sign-in callback, profile editing and account deletion (design §8.6).
 export const metadata: Metadata = {
   title: `Account — ${profile.name}`,
   robots: { index: false },

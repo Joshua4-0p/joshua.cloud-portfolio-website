@@ -7,6 +7,8 @@ execSync('npm run build', {
     ...process.env,
     NEXT_PUBLIC_DRUM_API: 'https://example.execute-api.us-east-1.amazonaws.com',
     NEXT_PUBLIC_BLOG_API: 'https://blog.example.execute-api.us-east-1.amazonaws.com',
+    NEXT_PUBLIC_COGNITO_DOMAIN: 'auth.example.com',
+    NEXT_PUBLIC_COGNITO_CLIENT_ID: 'e2e-site-client',
     BLOG_FIXTURE: '1',
   },
 });

@@ -3,8 +3,8 @@ import { SSMClient, GetParameterCommand } from '@aws-sdk/client-ssm';
 import { DynamoDBDocumentClient, GetCommand, QueryCommand, BatchGetCommand, PutCommand, UpdateCommand, type QueryCommandInput } from '@aws-sdk/lib-dynamodb';
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from 'aws-lambda';
 import { json, parseJson, routeKey } from './http';
-import { art, slugKey, seriesKey, statsKey, hashVisitor } from './keys';
-import type { BlogExport, PublicArticle, Series, Category, Tag, Stats } from '../../../web/src/lib/blog/types';
+import { art, slugKey, seriesKey, statsKey, userKey, hashVisitor } from './keys';
+import type { BlogExport, PublicArticle, PublicProfile, Series, Category, Tag, Stats } from '../../../web/src/lib/blog/types';
 
 export interface PublicDeps {
   ddb: DynamoDBDocumentClient;
@@ -38,6 +38,14 @@ function toPublic(i: Item, series: Map<string, Item>): PublicArticle {
     ...(i.lastPublishedAt > i.publishedAt ? { updatedAt: i.lastPublishedAt } : {}),
     readingMinutes: p.readingMinutes ?? 1,
   };
+}
+
+/** The profile card (R7-7): no city, no provider, email only when the owner made it public. */
+export function toPublicProfile(p: Item): PublicProfile {
+  const out: PublicProfile = { sub: p.sub, name: p.name };
+  for (const f of ['picture', 'headline', 'profession', 'role', 'country'] as const) if (p[f]) out[f] = p[f];
+  if (p.emailPublic === true && p.email) out.email = p.email;
+  return out;
 }
 
 export function makePublicHandler({ ddb, tableName: TableName, getSalt, now = Date.now }: PublicDeps) {
@@ -162,11 +170,19 @@ export function makePublicHandler({ ddb, tableName: TableName, getSalt, now = Da
     return json(200, Object.fromEntries(ids.map((i) => [i, zero(found.get(i))])));
   }
 
+  async function userProfile(e: APIGatewayProxyEventV2): Promise<Res> {
+    const sub = e.pathParameters?.sub ?? '';
+    if (!UUID_RE.test(sub)) return err(400, 'invalid'); // Cognito subs are UUIDs
+    const p = await get(userKey(sub));
+    return p ? json(200, toPublicProfile(p)) : notFound();
+  }
+
   const routes: Record<string, (e: APIGatewayProxyEventV2) => Promise<Res>> = {
     'GET /blog/export': exportAll,
     'GET /blog/articles/{slug}/stats': articleStats,
     'GET /blog/stats': statsBatch,
     'POST /blog/articles/{id}/view': view,
+    'GET /users/{sub}': userProfile,
   };
 
   return async (e: APIGatewayProxyEventV2): Promise<Res> => {

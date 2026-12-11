@@ -190,6 +190,7 @@ export class BlogStack extends cdk.Stack {
       { method: apigw.HttpMethod.GET, path: '/blog/articles/{slug}/stats', auth: 'none' },
       { method: apigw.HttpMethod.GET, path: '/blog/stats', auth: 'none' },
       { method: apigw.HttpMethod.POST, path: '/blog/articles/{id}/view', auth: 'none' },
+      { method: apigw.HttpMethod.GET, path: '/users/{sub}', auth: 'none' },
     ]);
     const siteStage = this.api.defaultStage!.node.defaultChild as apigw.CfnStage;
     siteStage.routeSettings = {
@@ -198,11 +199,36 @@ export class BlogStack extends cdk.Stack {
     };
     for (const r of publicRoutes) siteStage.node.addDependency(r);
 
+    // blog-user: the caller's profile (/me). Reads the table; writes only USER#/ART#/RL# items (ruling R7-11; a
+    // TransactWriteItems is authorised per item action). Reads and deletes the caller's Cognito user (ruling R7-2).
+    const userFn = this.fn('BlogUser', 'lambda/blog/user.ts', { TABLE_NAME: this.table.tableName, USER_POOL_ID: userPoolId });
+    this.table.grantReadData(userFn);
+    userFn.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem'], resources: [this.table.tableArn],
+      conditions: leadingKeys('USER#*', 'ART#*', 'RL#*'),
+    }));
+    userFn.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['cognito-idp:AdminGetUser', 'cognito-idp:AdminDeleteUser'], resources: [this.userPool.userPoolArn],
+    }));
+    this.addRoutes(userFn, (['GET', 'PUT', 'DELETE'] as const).map((m) => ({ method: apigw.HttpMethod[m], path: '/me', auth: 'user' as const })));
+
+    // Pre-sign-up trigger (account linking, ruling R7-1). CDK cannot attach a trigger to an imported pool: the controller
+    // sets the pool's LambdaConfig.PreSignUp to PreSignUpFnArn (describe -> merge -> update-user-pool) after the deploy.
+    const preSignUpFn = this.fn('BlogPreSignUp', 'lambda/blog/presignup.ts', {});
+    preSignUpFn.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['cognito-idp:ListUsers', 'cognito-idp:AdminLinkProviderForUser'], resources: [this.userPool.userPoolArn],
+    }));
+    preSignUpFn.addPermission('CognitoInvoke', {
+      principal: new iam.ServicePrincipal('cognito-idp.amazonaws.com'), sourceArn: this.userPool.userPoolArn,
+    });
+
     // Monitoring (design §10): any Lambda error or API 5xx in 5 minutes emails the owner via TalkingDrumStack's topic.
     const alarmAction = new cwActions.SnsAction(sns.Topic.fromTopicArn(this, 'Ops', cdk.Fn.importValue('OpsAlertsArn')));
     const alarms: [string, cw.Metric][] = [
       ['BlogAdminErrors', adminFn.metricErrors({ period: cdk.Duration.minutes(5) })],
       ['BlogPublicErrors', publicFn.metricErrors({ period: cdk.Duration.minutes(5) })],
+      ['BlogUserErrors', userFn.metricErrors({ period: cdk.Duration.minutes(5) })],
+      ['BlogPreSignUpErrors', preSignUpFn.metricErrors({ period: cdk.Duration.minutes(5) })],
       ['BlogAdminApi5xx', this.adminApi.metricServerError({ period: cdk.Duration.minutes(5) })],
       ['BlogApi5xx', this.api.metricServerError({ period: cdk.Duration.minutes(5) })],
     ];
@@ -222,6 +248,7 @@ export class BlogStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'UserPoolClientId', { value: this.client.userPoolClientId });
     new cdk.CfnOutput(this, 'AdminClientId', { value: this.adminClient.userPoolClientId });
     new cdk.CfnOutput(this, 'CognitoDomain', { value: cognitoDomain });
+    new cdk.CfnOutput(this, 'PreSignUpFnArn', { value: preSignUpFn.functionArn });
   }
 
   /** Portfolio API routes; auth 'user' requires a site-client JWT. */

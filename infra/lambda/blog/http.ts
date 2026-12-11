@@ -14,7 +14,8 @@ export function parseJson<T>(event: APIGatewayProxyEventV2, maxBytes: number): T
   try { return JSON.parse(body) as T; } catch { return null; }
 }
 
-export interface Claims { sub: string; email?: string; name?: string; groups: string[] }
+/** `username` is the Cognito user name (access-token claim `username`; ID tokens say `cognito:username`), for Admin* calls. */
+export interface Claims { sub: string; username?: string; email?: string; name?: string; groups: string[] }
 
 export function claims(event: APIGatewayProxyEventV2): Claims | null {
   const c = (event.requestContext as any)?.authorizer?.jwt?.claims;
@@ -23,8 +24,10 @@ export function claims(event: APIGatewayProxyEventV2): Claims | null {
   // API Gateway flattens the array to the string "[a b]"
   const groups = Array.isArray(g) ? g.map(String)
     : typeof g === 'string' ? g.replace(/^\[|\]$/g, '').split(/[\s,]+/).filter(Boolean) : [];
+  const username = c.username ?? c['cognito:username'];
   return {
     sub: c.sub,
+    username: typeof username === 'string' ? username : undefined,
     email: typeof c.email === 'string' ? c.email : undefined,
     name: typeof c.name === 'string' ? c.name : undefined,
     groups,

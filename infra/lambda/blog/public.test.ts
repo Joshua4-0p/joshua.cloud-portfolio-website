@@ -256,3 +256,28 @@ describe('GET /blog/stats', () => {
     for (const q of [undefined, '', ',', 'a b', 'a,b$']) expect((await stats(q)).status).toBe(400);
   });
 });
+
+describe('GET /users/{sub}', () => {
+  const SUB = '0b5f7c2e-1111-4a2b-9c3d-123456789abc';
+  const profile = (over: Item = {}) => ({
+    pk: `USER#${SUB}`, sk: 'PROFILE', sub: SUB, name: 'Ada', picture: 'https://lh3.googleusercontent.com/a', headline: 'Builder',
+    profession: 'Engineer', role: 'Lead', country: 'Cameroon', city: 'Buea', provider: 'google', email: 'ada@example.com',
+    emailPublic: false, createdAt: '2026-12-01T00:00:00.000Z', ...over,
+  });
+
+  it('GET /users/{sub} hides email unless emailPublic', async () => {
+    put(profile());
+    const hidden = await call('GET /users/{sub}', { sub: SUB });
+    expect(hidden.status).toBe(200);
+    expect(hidden.body).toEqual({
+      sub: SUB, name: 'Ada', picture: 'https://lh3.googleusercontent.com/a', headline: 'Builder', profession: 'Engineer', role: 'Lead', country: 'Cameroon',
+    });
+    put(profile({ emailPublic: true }));
+    expect((await call('GET /users/{sub}', { sub: SUB })).body.email).toBe('ada@example.com');
+  });
+
+  it('a malformed sub is 400 and a missing profile is 404', async () => {
+    expect((await call('GET /users/{sub}', { sub: 'USER#x' })).status).toBe(400);
+    expect((await call('GET /users/{sub}', { sub: SUB })).status).toBe(404);
+  });
+});

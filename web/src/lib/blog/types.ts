@@ -53,6 +53,10 @@ export interface Profile {
   /** only if public */
   email?: string;
 }
+/** The profile card (R7-7): exactly what other visitors may see. */
+export type PublicProfile = Pick<Profile, 'sub' | 'name' | 'picture' | 'headline' | 'profession' | 'role' | 'country' | 'email'>;
+/** GET /me: the caller's own profile. `created` only on the call that created it (first sign-in). */
+export type MyProfile = Profile & { email: string; emailPublic: boolean; created?: true };
 export interface CommentDTO {
   id: string;
   parentId?: string;
