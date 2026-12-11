@@ -21,3 +21,7 @@ export const hashVisitor = (id: string, salt: string): string =>
 export const statsKey = (id: string) => ({ pk: `ART#${id}`, sk: 'STATS' });
 export const catKey = (slug: string) => ({ pk: 'TAXO', sk: `CAT#${slug}` });
 export const tagKey = (slug: string) => ({ pk: 'TAXO', sk: `TAG#${slug}` });
+/** Article and comment ids in paths: ULIDs (fixtures use other strings). */
+export const ID_RE = /^[A-Za-z0-9-]{1,40}$/;
+/** Points from a comment id to its sort key (`CMT#…`, which embeds the thread path), so it is found in one read. */
+export const cmtPtr = (articleId: string, commentId: string) => ({ pk: `ART#${articleId}`, sk: `CID#${commentId}` });

@@ -32,13 +32,13 @@ export function subscribeStats(cb: () => void): () => void {
 
 /**
  * A like/unlike or comment add/delete (ruling R7-9): patches the remembered articleStats(slug) answer with the
- * server's new counts and notifies subscribers, so every count on the page agrees without a refetch. A slug never
- * read, or whose read failed, is left alone.
+ * server's new counts (or a patch computed from the current ones, e.g. comments + 1) and notifies subscribers, so every
+ * count on the page agrees without a refetch. A slug never read, or whose read failed, is left alone.
  */
-export async function updateArticleStats(slug: string, patch: Partial<Stats>): Promise<void> {
+export async function updateArticleStats(slug: string, patch: Partial<Stats> | ((s: Stats) => Partial<Stats>)): Promise<void> {
   const p = bySlug.get(slug);
   if (!p) return;
-  const next = p.then((r): ApiResult<Stats> => (r.ok ? { ...r, data: { ...r.data, ...patch } } : r));
+  const next = p.then((r): ApiResult<Stats> => (r.ok ? { ...r, data: { ...r.data, ...(typeof patch === 'function' ? patch(r.data) : patch) } } : r));
   bySlug.set(slug, next);
   if ((await next).ok) listeners.forEach((l) => l());
 }

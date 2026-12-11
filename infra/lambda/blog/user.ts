@@ -1,17 +1,25 @@
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, GetCommand, PutCommand, UpdateCommand, DeleteCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import { CognitoIdentityProviderClient, AdminGetUserCommand, AdminDeleteUserCommand } from '@aws-sdk/client-cognito-identity-provider';
+import { SNSClient, PublishCommand } from '@aws-sdk/client-sns';
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from 'aws-lambda';
-import { json, parseJson, claims, routeKey, type Claims } from './http';
-import { art, userKey, statsKey } from './keys';
+import { json, parseJson, claims, routeKey, isAdmin, type Claims } from './http';
+import { art, userKey, statsKey, newId, cmtPtr, ID_RE } from './keys';
+import { isLive, toComment, toPublicProfile } from './dto';
+import { hit } from './ratelimit';
 import { LIMITS } from '../../../web/src/lib/blog/rules';
 import type { MyProfile } from '../../../web/src/lib/blog/types';
 
 export interface UserDeps {
   ddb: DynamoDBDocumentClient;
   cognito: CognitoIdentityProviderClient;
+  sns: SNSClient;
   tableName: string;
   userPoolId: string;
+  /** blog-author-alerts; a new comment or reply is announced there */
+  topicArn: string;
+  /** the portfolio's URL, for the link in an alert */
+  siteUrl: string;
   now?: () => number;
 }
 
@@ -23,9 +31,14 @@ const TEXT_FIELDS = ['name', 'headline', 'profession', 'role', 'country', 'city'
 const err = (status: number, error: string) => json(status, { error });
 const bad = () => err(400, 'invalid');
 const isName = (e: unknown, name: string) => (e as Error | undefined)?.name === name;
-/** Control characters and bidi controls (U+202E etc.) removed, then trimmed. ZWJ/ZWNJ stay: names and emoji need them. */
-const cleanText = (v: string) => v.replace(/[\p{Cc}\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu, '').trim();
-const ID_RE = /^[A-Za-z0-9-]{1,40}$/; // as in public.ts
+/**
+ * Control and format characters removed (bidi controls such as U+202E, U+200B, U+2060, U+FEFF, U+061C, tag characters),
+ * then trimmed. ZWJ/ZWNJ stay: names and emoji need them. `lines` (comment bodies) also keeps newlines and tabs.
+ */
+const cleanText = (v: string, lines = false) =>
+  v.replace(lines ? /(?![\u200C\u200D\n\t])[\p{Cc}\p{Cf}]/gu : /(?![\u200C\u200D])[\p{Cc}\p{Cf}]/gu, '').trim();
+const PER_MINUTE = 5, PER_DAY = 50; // comments per user (design §7)
+const parentSk = (sk: string) => sk.split('#').slice(0, -2).join('#'); // drop this comment's createdAt#id
 const likeKey = (id: string, sub: string) => ({ pk: `ART#${id}`, sk: `LIKE#${sub}` });
 const reasons = (x: unknown) => isName(x, 'TransactionCanceledException')
   ? ((x as { CancellationReasons?: { Code?: string }[] }).CancellationReasons ?? []).map((r) => r?.Code) : [];
@@ -37,8 +50,25 @@ function toMe(p: Item): MyProfile {
 }
 
 /** blog-user: the caller's own profile. `sub` always comes from the JWT, never from the body. */
-export function makeUserHandler({ ddb, cognito, tableName: TableName, userPoolId: UserPoolId, now = Date.now }: UserDeps) {
-  const getProfile = async (sub: string) => (await ddb.send(new GetCommand({ TableName, Key: userKey(sub), ConsistentRead: true }))).Item;
+export function makeUserHandler({ ddb, cognito, sns, tableName: TableName, userPoolId: UserPoolId, topicArn, siteUrl, now = Date.now }: UserDeps) {
+  const get = async (Key: Item) => (await ddb.send(new GetCommand({ TableName, Key, ConsistentRead: true }))).Item;
+  const getProfile = (sub: string) => get(userKey(sub));
+
+  /** One TransactWriteItems, retried once when it collides with another write (a view's ADD on a busy article's STATS). */
+  async function transact(TransactItems: Item[]): Promise<void> {
+    try {
+      await ddb.send(new TransactWriteCommand({ TransactItems }));
+    } catch (x) {
+      if (!reasons(x).includes('TransactionConflict')) throw x;
+      await ddb.send(new TransactWriteCommand({ TransactItems }));
+    }
+  }
+  const liveCheck = (id: string) => ({ ConditionCheck: {
+    TableName, Key: art(id), ConditionExpression: '#s = :pub AND attribute_exists(published) AND attribute_exists(slug)',
+    ExpressionAttributeNames: { '#s': 'status' }, ExpressionAttributeValues: { ':pub': 'published' },
+  } });
+  const addStat = (id: string, field: 'likes' | 'comments', d: number) =>
+    ({ Update: { TableName, Key: statsKey(id), UpdateExpression: `ADD ${field} :d`, ExpressionAttributeValues: { ':d': d } } });
 
   /** Access tokens carry no name/email/picture (ruling R7-2): the first call reads them from the Cognito user. */
   async function getMe(c: Claims): Promise<Res> {
@@ -152,16 +182,15 @@ export function makeUserHandler({ ddb, cognito, tableName: TableName, userPoolId
     (await ddb.send(new GetCommand({ TableName, Key: statsKey(id), ConsistentRead: true }))).Item?.likes ?? 0;
 
   async function getLike(c: Claims, id: string): Promise<Res> {
-    const [like, likes] = await Promise.all([
-      ddb.send(new GetCommand({ TableName, Key: likeKey(id, c.sub), ConsistentRead: true })), likeCount(id),
-    ]);
-    return json(200, { liked: !!like.Item, likes });
+    const [a, like, likes] = await Promise.all([get(art(id)), get(likeKey(id, c.sub)), likeCount(id)]);
+    if (!isLive(a)) return err(404, 'not_found'); // as the likers list
+    return json(200, { liked: !!like, likes });
   }
 
   /**
    * Like/unlike in one transaction: [0] the article is live, [1] the conditional put/delete of the like (R7-8 schema,
    * the one DELETE /me removes), [2] `ADD likes ±1`. Already in the asked state → [1] fails → the current state, count
-   * unchanged. Not live → 404. Any other cancellation (a conflict with a view's STATS update, throttling) → 500.
+   * unchanged. Not live → 404. A conflict with a view's STATS update is retried once; any other cancellation → 500.
    * ponytail: the ConditionCheck is billed on the article item's size (a 200 KB body ≈ 400 WRU per like, ~$0.0005);
    * same upgrade as the view route's read: a small `live` flag on the STATS/SLUG item.
    */
@@ -173,14 +202,7 @@ export function makeUserHandler({ ddb, cognito, tableName: TableName, userPoolId
       } } }
       : { Delete: { TableName, Key: likeKey(id, c.sub), ConditionExpression: 'attribute_exists(pk)' } };
     try {
-      await ddb.send(new TransactWriteCommand({ TransactItems: [
-        { ConditionCheck: {
-          TableName, Key: art(id), ConditionExpression: '#s = :pub AND attribute_exists(published) AND attribute_exists(slug)',
-          ExpressionAttributeNames: { '#s': 'status' }, ExpressionAttributeValues: { ':pub': 'published' },
-        } },
-        write,
-        { Update: { TableName, Key: statsKey(id), UpdateExpression: 'ADD likes :d', ExpressionAttributeValues: { ':d': on ? 1 : -1 } } },
-      ] }));
+      await transact([liveCheck(id), write, addStat(id, 'likes', on ? 1 : -1)]);
     } catch (x) {
       const r = reasons(x);
       if (r[0] === 'ConditionalCheckFailed') return err(404, 'not_found');
@@ -189,11 +211,156 @@ export function makeUserHandler({ ddb, cognito, tableName: TableName, userPoolId
     return json(200, { liked: on, likes: await likeCount(id) });
   }
 
+  /** A comment body from the request: cleaned, 1–2,000 chars; null when invalid. */
+  function commentBody(e: APIGatewayProxyEventV2): { text: string; input: Item } | null {
+    const input = parseJson<Item>(e, MAX_BODY);
+    if (!input || typeof input !== 'object' || Array.isArray(input) || typeof input.body !== 'string') return null;
+    const text = cleanText(input.body, true);
+    return text && text.length <= LIMITS.commentChars ? { text, input } : null;
+  }
+  /** A comment by id, through its CID# pointer (two reads, never a scan of the article's comments). */
+  async function readComment(id: string, cid: string): Promise<Item | undefined> {
+    const ptr = await get(cmtPtr(id, cid));
+    return ptr ? get({ pk: `ART#${id}`, sk: ptr.cmtSk }) : undefined;
+  }
+
+  /**
+   * A comment or reply (design §6, §8.6). sk = CMT#<rootCreatedAt>#<rootId>#<path>, path = createdAt#id from the root
+   * down to this one, so a Query returns whole threads in tree order. A reply to a level-3 comment becomes its sibling
+   * (same parent, level 3; the client adds "@Name "). One transaction: the article is live, the comment, its CID#
+   * pointer, STATS `comments + 1`, and for a reply the parent's `replies + 1` (which also proves the parent still
+   * exists). Rate limits count only requests that passed validation. The author alert goes out after the commit and
+   * never fails the request.
+   */
+  async function createComment(c: Claims, id: string, e: APIGatewayProxyEventV2): Promise<Res> {
+    const b = commentBody(e);
+    const pid = b?.input.parentId;
+    if (!b || (pid !== undefined && (typeof pid !== 'string' || !ID_RE.test(pid)))) return bad();
+    const [a, me, target] = await Promise.all([get(art(id)), getProfile(c.sub), pid ? readComment(id, pid) : undefined]);
+    if (!isLive(a)) return err(404, 'not_found');
+    if (pid && !target) return bad(); // missing, or from another article (pointers live under the article)
+    if (!me) return err(403, 'forbidden'); // GET /me creates the profile at sign-in
+    const t = now();
+    const [minute, day] = await Promise.all([
+      hit(ddb, TableName, 'cmt-min', c.sub, PER_MINUTE, 60, t), hit(ddb, TableName, 'cmt-day', c.sub, PER_DAY, 86_400, t),
+    ]);
+    if (!minute || !day) return err(429, 'rate_limited');
+    const at = new Date(t).toISOString(), cid = newId(t);
+    const parent = !target ? undefined : target.depth >= LIMITS.commentDepth
+      ? { sk: parentSk(target.sk), id: target.parentId as string, depth: target.depth - 1 }
+      : { sk: target.sk as string, id: target.id as string, depth: target.depth as number };
+    const item: Item = {
+      pk: `ART#${id}`, id: cid, articleId: id, body: b.text, authorSub: c.sub, createdAt: at, gsi1pk: `USER#${c.sub}`, gsi1sk: `CMT#${at}`,
+      ...(parent
+        ? { sk: `${parent.sk}#${at}#${cid}`, parentId: parent.id, rootId: target!.rootId, depth: parent.depth + 1 }
+        : { sk: `CMT#${at}#${cid}#${at}#${cid}`, rootId: cid, depth: 1 }),
+    };
+    try {
+      await transact([
+        liveCheck(id),
+        { Put: { TableName, Item: item, ConditionExpression: 'attribute_not_exists(pk)' } },
+        { Put: { TableName, Item: { ...cmtPtr(id, cid), cmtSk: item.sk }, ConditionExpression: 'attribute_not_exists(pk)' } },
+        addStat(id, 'comments', 1),
+        ...(parent ? [{ Update: {
+          TableName, Key: { pk: item.pk, sk: parent.sk }, UpdateExpression: 'ADD replies :d', ConditionExpression: 'attribute_exists(pk)',
+          ExpressionAttributeValues: { ':d': 1 },
+        } }] : []),
+      ]);
+    } catch (x) {
+      const r = reasons(x);
+      if (r[0] === 'ConditionalCheckFailed') return err(404, 'not_found');
+      if (r[4] === 'ConditionalCheckFailed') return bad(); // the parent was deleted meanwhile
+      throw x;
+    }
+    try {
+      await sns.send(new PublishCommand({
+        TopicArn: topicArn, Subject: 'New blog comment',
+        Message: `New comment on "${a.published.title}" by ${me.name}: ${b.text.slice(0, 200)} — ${siteUrl}/blog/${a.slug}/#comment-${cid}`,
+      }));
+    } catch (x) {
+      console.error('author alert not sent', x);
+    }
+    return json(201, toComment(item, toPublicProfile(me)));
+  }
+
+  /** Edit own comment only (an admin may delete, never edit, someone else's); sets updatedAt ("edited"). */
+  async function editComment(c: Claims, id: string, cid: string, e: APIGatewayProxyEventV2): Promise<Res> {
+    const b = commentBody(e);
+    if (!b) return bad();
+    const cm = await readComment(id, cid);
+    if (!cm || cm.deleted) return err(404, 'not_found');
+    if (cm.authorSub !== c.sub) return err(403, 'forbidden');
+    try {
+      const r = await ddb.send(new UpdateCommand({
+        TableName, Key: { pk: cm.pk, sk: cm.sk }, UpdateExpression: 'SET #b = :b, #u = :u',
+        ConditionExpression: 'attribute_exists(pk) AND attribute_not_exists(#d) AND authorSub = :s',
+        ExpressionAttributeNames: { '#b': 'body', '#u': 'updatedAt', '#d': 'deleted' },
+        ExpressionAttributeValues: { ':b': b.text, ':u': new Date(now()).toISOString(), ':s': c.sub }, ReturnValues: 'ALL_NEW',
+      }));
+      const me = await getProfile(c.sub);
+      return json(200, toComment(r.Attributes!, me ? toPublicProfile(me) : null));
+    } catch (x) {
+      if (isName(x, 'ConditionalCheckFailedException')) return err(404, 'not_found'); // deleted meanwhile
+      throw x;
+    }
+  }
+
+  /**
+   * Owner or admin. With replies → kept as "[deleted]" (body cleared) so the thread stays readable; without → removed
+   * with its pointer, and its parent's `replies - 1`. STATS `comments - 1` either way. A reply that arrives between the
+   * read and the write fails the delete's condition: read again once and decide again.
+   * ponytail: a "[deleted]" comment whose last reply is later removed stays as an empty placeholder; purge it in the
+   * same transaction if those ever pile up.
+   */
+  async function deleteComment(c: Claims, id: string, cid: string): Promise<Res> {
+    for (let attempt = 0; ; attempt++) {
+      const cm = await readComment(id, cid);
+      if (!cm || cm.deleted) return err(404, 'not_found');
+      if (cm.authorSub !== c.sub && !isAdmin(c)) return err(403, 'forbidden');
+      const Key = { pk: cm.pk, sk: cm.sk };
+      try {
+        await transact((cm.replies ?? 0) > 0
+          ? [
+            { Update: {
+              TableName, Key, UpdateExpression: 'SET #d = :t, #b = :e', ConditionExpression: 'attribute_exists(pk) AND attribute_not_exists(#d)',
+              ExpressionAttributeNames: { '#d': 'deleted', '#b': 'body' }, ExpressionAttributeValues: { ':t': true, ':e': '' },
+            } },
+            addStat(id, 'comments', -1),
+          ]
+          : [
+            { Delete: {
+              TableName, Key, ConditionExpression: 'attribute_exists(pk) AND (attribute_not_exists(replies) OR replies <= :z)',
+              ExpressionAttributeValues: { ':z': 0 },
+            } },
+            { Delete: { TableName, Key: cmtPtr(id, cid) } },
+            addStat(id, 'comments', -1),
+            ...(cm.depth > 1 ? [{ Update: {
+              TableName, Key: { pk: cm.pk, sk: parentSk(cm.sk) }, UpdateExpression: 'ADD replies :d', ConditionExpression: 'attribute_exists(pk)',
+              ExpressionAttributeValues: { ':d': -1 },
+            } }] : []),
+          ]);
+        return { statusCode: 204 };
+      } catch (x) {
+        if (attempt || reasons(x)[0] !== 'ConditionalCheckFailed') throw x;
+      }
+    }
+  }
+
   return async (e: APIGatewayProxyEventV2): Promise<Res> => {
     try {
       const c = claims(e);
       if (!c) return err(401, 'unauthorized');
       const route = routeKey(e);
+      if (route === 'POST /blog/articles/{id}/comments') {
+        const id = e.pathParameters?.id ?? '';
+        return ID_RE.test(id) ? await createComment(c, id, e) : bad();
+      }
+      if (route.endsWith(' /comments/{articleId}/{commentId}')) {
+        const { articleId = '', commentId = '' } = e.pathParameters ?? {};
+        if (!ID_RE.test(articleId) || !ID_RE.test(commentId)) return bad();
+        if (route.startsWith('PATCH ')) return await editComment(c, articleId, commentId, e);
+        if (route.startsWith('DELETE ')) return await deleteComment(c, articleId, commentId);
+      }
       if (route.endsWith(' /blog/articles/{id}/like')) {
         const id = e.pathParameters?.id ?? '';
         if (!ID_RE.test(id)) return bad();
@@ -217,6 +384,9 @@ export function makeUserHandler({ ddb, cognito, tableName: TableName, userPoolId
 export const handler = makeUserHandler({
   ddb: DynamoDBDocumentClient.from(new DynamoDBClient({})),
   cognito: new CognitoIdentityProviderClient({}),
+  sns: new SNSClient({}),
   tableName: process.env.TABLE_NAME!,
   userPoolId: process.env.USER_POOL_ID!,
+  topicArn: process.env.ALERTS_TOPIC_ARN!,
+  siteUrl: process.env.SITE_URL!,
 });

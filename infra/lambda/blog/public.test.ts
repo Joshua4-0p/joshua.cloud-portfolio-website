@@ -42,8 +42,10 @@ beforeEach(() => {
     if (i.IndexName === 'GSI1') return { Items: i.ExpressionAttributeValues[':k'] === 'STATUS#published' ? gsiPublished : [] };
     // pk = :pk [AND begins_with(sk, :sk)], in sk order, honouring Limit/ExclusiveStartKey like DynamoDB does
     const pk = i.ExpressionAttributeValues[':pk'], prefix = i.ExpressionAttributeValues[':sk'] ?? '';
-    const all = [...table.values()].filter((x) => x.pk === pk && x.sk.startsWith(prefix) && (!i.ExclusiveStartKey || x.sk > i.ExclusiveStartKey.sk))
-      .sort((a, b) => (a.sk < b.sk ? -1 : 1));
+    const up = i.ScanIndexForward !== false;
+    const after = (sk: string) => !i.ExclusiveStartKey || (up ? sk > i.ExclusiveStartKey.sk : sk < i.ExclusiveStartKey.sk);
+    const all = [...table.values()].filter((x) => x.pk === pk && x.sk.startsWith(prefix) && after(x.sk))
+      .sort((a, b) => (a.sk < b.sk ? -1 : 1) * (up ? 1 : -1));
     const Items = i.Limit ? all.slice(0, i.Limit) : all;
     const last = Items[Items.length - 1];
     return { Items, ...(i.Limit && Items.length === i.Limit ? { LastEvaluatedKey: { pk: last.pk, sk: last.sk } } : {}) };
@@ -59,6 +61,12 @@ beforeEach(() => {
   ddbMock.on(UpdateCommand).callsFake((i) => {
     const k = `${i.Key.pk}|${i.Key.sk}`;
     const cur = table.get(k) ?? { ...i.Key };
+    if (String(i.Key.pk).startsWith('RL#')) { // the rate limiter's counter
+      cur.n = (cur.n ?? 0) + i.ExpressionAttributeValues[':one'];
+      cur.ttl = i.ExpressionAttributeValues[':ttl'];
+      table.set(k, cur);
+      return { Attributes: { n: cur.n } };
+    }
     const m = /ADD #f :one/.exec(i.UpdateExpression);
     if (!m) throw new Error(`unexpected update ${i.UpdateExpression}`);
     cur[i.ExpressionAttributeNames['#f']] = (cur[i.ExpressionAttributeNames['#f']] ?? 0) + 1;
@@ -180,6 +188,20 @@ describe('POST /blog/articles/{id}/view', () => {
     call('POST /blog/articles/{id}/view', { id }, { body: JSON.stringify({ visitorId }) });
   const written = () => [...ddbMock.commandCalls(PutCommand), ...ddbMock.commandCalls(UpdateCommand)];
   beforeEach(() => { put(article('live')); });
+
+  it('61st view from one IP within 10 minutes → 429 rate_limited (keyed by the salted IP hash)', async () => {
+    const from = (ip: string, v: string) => call('POST /blog/articles/{id}/view', { id: 'live' },
+      { body: JSON.stringify({ visitorId: v }), requestContext: { http: { sourceIp: ip } } });
+    const uuid = (n: number) => `3f8c1c2e-6f0a-4a7e-9d51-${String(n).padStart(12, '0')}`;
+    for (let n = 0; n < 60; n++) expect((await from('203.0.113.9', uuid(n))).status).toBe(200);
+    expect(await from('203.0.113.9', uuid(60))).toMatchObject({ status: 429, body: { error: 'rate_limited' } });
+    expect((await from('198.51.100.1', uuid(61))).status).toBe(200);
+    const rl = [...table.keys()].filter((k) => k.startsWith('RL#'));
+    expect(rl).toHaveLength(2);
+    for (const k of rl) expect(k).toMatch(/^RL#view#[0-9a-f]{64}\|\d+$/); // never the raw IP
+    now += 10 * 60_000;
+    expect((await from('203.0.113.9', uuid(62))).status).toBe(200);
+  });
 
   it('a new visitor adds a view and a reader', async () => {
     const r = await view(V1);
@@ -331,5 +353,75 @@ describe('GET /blog/articles/{id}/likes', () => {
     expect((await likes(undefined, 'gone')).status).toBe(404);
     expect((await likes(undefined, 'missing')).status).toBe(404);
     expect((await likes(undefined, 'a b')).status).toBe(400);
+  });
+});
+
+describe('GET /blog/articles/{id}/comments', () => {
+  const SUBS = ['0b5f7c2e-1111-4a2b-9c3d-000000000001', '0b5f7c2e-1111-4a2b-9c3d-000000000002'];
+  const person = (n: number, over: Item = {}) => ({
+    pk: `USER#${SUBS[n]}`, sk: 'PROFILE', sub: SUBS[n], name: `P${n}`, city: 'Buea', email: `p${n}@example.com`, emailPublic: false, ...over,
+  });
+  const iso = (m: number) => new Date(Date.UTC(2026, 11, 1, 0, m)).toISOString();
+  const cid = (n: number) => `01J${String(n).padStart(23, '0')}`;
+  /** Stores a comment the way blog-user does: sk = CMT#<rootCreatedAt>#<rootId>#<path>. */
+  const seed = (n: number, m: number, parent?: Item, over: Item = {}) => {
+    const id = cid(n), at = iso(m);
+    const c: Item = parent
+      ? { pk: 'ART#live', sk: `${parent.sk}#${at}#${id}`, id, articleId: 'live', parentId: parent.id, rootId: parent.rootId, depth: parent.depth + 1 }
+      : { pk: 'ART#live', sk: `CMT#${at}#${id}#${at}#${id}`, id, articleId: 'live', rootId: id, depth: 1 };
+    Object.assign(c, { body: `body ${n}`, authorSub: SUBS[n % 2], createdAt: at, ...over });
+    put(c);
+    put({ pk: 'ART#live', sk: `CID#${id}`, cmtSk: c.sk });
+    return c;
+  };
+  const list = (cursor?: string, id = 'live') => call('GET /blog/articles/{id}/comments', { id }, cursor === undefined ? {} : { queryStringParameters: { cursor } });
+
+  it('comment page returns whole threads', async () => {
+    put(article('live')); put(person(0, { headline: 'Builder', emailPublic: true })); put(person(1));
+    // 12 threads (minute 1..12); thread 3 has replies to depth 3
+    const roots = Array.from({ length: 12 }, (_, i) => seed(i + 1, i + 1));
+    const r1 = seed(101, 30, roots[2]); seed(102, 31, r1); seed(103, 32, r1); seed(104, 33, roots[2]);
+    const one = await list();
+    expect(one.status).toBe(200);
+    const rootsOf = (items: Item[]) => [...new Set(items.map((c) => c.rootId))];
+    expect(rootsOf(one.body.items)).toEqual(roots.slice(2).reverse().map((c) => c.id)); // the newest 10 threads, newest first
+    expect(one.body.items.filter((c: Item) => c.rootId === roots[2].id)).toHaveLength(5); // the 10th thread is whole
+    expect(typeof one.body.cursor).toBe('string');
+    const two = await list(one.body.cursor);
+    expect(two.body.items.map((c: Item) => c.id)).toEqual([roots[1].id, roots[0].id]);
+    expect(two.body.cursor).toBeUndefined();
+    const reply = one.body.items.find((c: Item) => c.id === cid(103));
+    expect(reply).toEqual({
+      id: cid(103), articleId: 'live', parentId: cid(101), rootId: roots[2].id, depth: 3, body: 'body 103',
+      author: { sub: SUBS[1], name: 'P1' }, createdAt: iso(32),
+    });
+    expect(one.body.items.find((c: Item) => c.id === cid(104)).author).toEqual({ sub: SUBS[0], name: 'P0', headline: 'Builder', email: 'p0@example.com' });
+    expect(JSON.stringify(one.body)).not.toMatch(/Buea|authorSub|CID#|"sk"/);
+  });
+
+  it('a deleted comment has an empty body and no author; a gone profile is author null; edited has updatedAt', async () => {
+    put(article('live')); put(person(0));
+    const root = seed(1, 1, undefined, { deleted: true, body: '' });
+    seed(2, 2, root, { authorSub: SUBS[1], updatedAt: iso(5) }); // P1 has no profile any more
+    const r = await list();
+    expect(r.body.items).toEqual([
+      expect.objectContaining({ id: cid(2), author: null, updatedAt: iso(5), body: 'body 2' }),
+      { id: cid(1), articleId: 'live', rootId: cid(1), depth: 1, body: '', author: null, createdAt: iso(1), deleted: true },
+    ]);
+  });
+
+  it('no comments → empty list; not live → 404; malformed id or cursor → 400', async () => {
+    put(article('live'));
+    expect((await list()).body).toEqual({ items: [] });
+    put(article('gone', { status: 'unlisted' }));
+    expect((await list(undefined, 'gone')).status).toBe(404);
+    expect((await list(undefined, 'a b')).status).toBe(400);
+    const enc = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
+    const sk = `CMT#${iso(1)}#${cid(1)}#${iso(1)}#${cid(1)}`;
+    for (const c of ['', '!!!', enc({ pk: 'ART#other', sk }), enc({ pk: 'ART#live', sk: 'LIKE#x' }), enc({ pk: 'ART#live', sk: `${sk}#x` }),
+      enc({ pk: 'ART#live', sk, extra: 1 }), enc({ pk: 'ART#live', sk: `CMT#${iso(1)}#${cid(1)}` })]) {
+      expect((await list(c)).status, c).toBe(400);
+    }
+    expect((await list(enc({ pk: 'ART#live', sk }))).status).toBe(200);
   });
 });

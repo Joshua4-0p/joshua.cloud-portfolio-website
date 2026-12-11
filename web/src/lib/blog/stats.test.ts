@@ -66,6 +66,15 @@ describe('updateArticleStats (R7-9)', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('a patch can be computed from the current counts: two comments in a row both count', async () => {
+    fetchMock.mockResolvedValue(json(200, { views: 3, readers: 2, likes: 1, comments: 5 }));
+    const { articleStats, updateArticleStats } = await fresh();
+    await articleStats('p');
+    await Promise.all([updateArticleStats('p', (s) => ({ comments: s.comments + 1 })), updateArticleStats('p', (s) => ({ comments: s.comments + 1 }))]);
+    await updateArticleStats('p', (s) => ({ comments: Math.max(0, s.comments - 1) }));
+    expect(await articleStats('p')).toMatchObject({ ok: true, data: { comments: 6, likes: 1 } });
+  });
+
   it('leaves a slug that was never read, or whose read failed, alone', async () => {
     fetchMock.mockResolvedValue(json(404, { error: 'not_found' }));
     const { articleStats, updateArticleStats } = await fresh();

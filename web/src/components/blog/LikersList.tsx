@@ -16,23 +16,28 @@ export default function LikersList({ articleId }: { articleId: string }) {
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<PublicProfile[]>([]);
   const [cursor, setCursor] = useState<string | undefined>();
-  const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const id = useId();
-  const focusFrom = useRef(-1); // after "Load more", focus moves to the first new name
+  const focusFrom = useRef(-1); // after "Load more"/"Try again", focus moves to the first new name (or the panel)
+  const request = useRef(0); // only the latest request may change the list (close and reopen while loading)
 
-  async function load(after?: string) {
-    if (state === 'loading' && after) return;
-    setState('loading');
+  async function load(after?: string, fromButton = false) {
+    if (busy && fromButton) return;
+    const n = ++request.current;
+    setBusy(true);
     const q = after ? `?cursor=${encodeURIComponent(after)}` : '';
     const r = await blogApi<Page>(`/blog/articles/${encodeURIComponent(articleId)}/likes${q}`, { timeoutMs: 5000 });
-    if (!r.ok) return setState('error');
-    focusFrom.current = after ? items.length : -1;
+    if (n !== request.current) return;
+    setBusy(false);
+    if (!r.ok) return setFailed(true);
+    setFailed(false);
+    focusFrom.current = fromButton ? (after ? items.length : 0) : -1;
     setItems((old) => (after ? [...old, ...r.data.items] : r.data.items));
     setCursor(r.data.cursor);
-    setState('ready');
   }
 
   useEffect(() => {
@@ -52,12 +57,13 @@ export default function LikersList({ articleId }: { articleId: string }) {
 
   useEffect(() => {
     if (focusFrom.current < 0) return;
-    panel.current?.querySelectorAll<HTMLButtonElement>('li button[aria-expanded]')[focusFrom.current]?.focus();
+    // An empty last page (exactly 50, 100… likes) has no new name: the panel keeps the focus the button had.
+    (panel.current?.querySelectorAll<HTMLButtonElement>('li button[aria-expanded]')[focusFrom.current] ?? panel.current)?.focus();
     focusFrom.current = -1;
   }, [items]);
 
   function toggle() {
-    if (!open) { setItems([]); setCursor(undefined); load(); }
+    if (!open) { setItems([]); setCursor(undefined); setFailed(false); load(); }
     setOpen(!open);
   }
 
@@ -86,17 +92,16 @@ export default function LikersList({ articleId }: { articleId: string }) {
             </ul>
           )}
           <div aria-live="polite" className="mt-3 empty:mt-0">
-            {state === 'loading' && <p className="text-ash">Loading…</p>}
-            {state === 'ready' && !items.length && <p className="text-ash">No likes yet.</p>}
-            {state === 'error' && <p className="text-copper-hi">The list could not be loaded.</p>}
+            {busy && !failed && !items.length && <p className="text-ash">Loading…</p>}
+            {!busy && !failed && !items.length && <p className="text-ash">No likes yet.</p>}
+            {failed && <p className="text-copper-hi">The list could not be loaded.</p>}
           </div>
-          {state === 'error' && (
-            <button type="button" onClick={() => load(items.length ? cursor : undefined)} className="mt-2 rounded-full border rule px-4 py-2 font-mono text-xs hover:text-copper-hi">Try again</button>
-          )}
-          {state !== 'error' && cursor && (
-            // aria-disabled, not disabled: a disabled button would drop the keyboard focus while the page loads
-            <button type="button" onClick={() => load(cursor)} aria-disabled={state === 'loading'}
-              className="mt-2 rounded-full border rule px-4 py-2 font-mono text-xs hover:text-copper-hi aria-disabled:opacity-60">Load more</button>
+          {(failed || cursor) && (
+            // One button for "Load more" and "Try again", kept mounted with aria-disabled while loading: focus never drops
+            <button type="button" onClick={() => load(items.length ? cursor : undefined, true)} aria-disabled={busy}
+              className="mt-2 rounded-full border rule px-4 py-2 font-mono text-xs hover:text-copper-hi aria-disabled:opacity-60">
+              {busy ? 'Loading…' : failed ? 'Try again' : 'Load more'}
+            </button>
           )}
         </div>
       )}

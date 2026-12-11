@@ -11,6 +11,9 @@ import { visit } from 'unist-util-visit';
 import type { Root as MdRoot, Parent, PhrasingContent } from 'mdast';
 import type { Root as HRoot, Element } from 'hast';
 import { isMediaUrl } from './rules';
+import { remarkHtmlAsText, rehypeLinkRel } from './comment-markdown';
+
+export { renderComment } from './comment-markdown';
 
 // ==highlight== -> <mark>. Only touches text nodes, so inline code and code blocks are left alone.
 const remarkMark: Plugin<[], MdRoot> = () => tree => {
@@ -27,25 +30,6 @@ const remarkMark: Plugin<[], MdRoot> = () => tree => {
     if (last < node.value.length) out.push({ type: 'text', value: node.value.slice(last) });
     parent.children.splice(index, 1, ...(out as Parent['children']));
     return index + out.length;
-  });
-};
-
-// Raw HTML is shown as visible (escaped) text, never rendered. Block html becomes a paragraph.
-const remarkHtmlAsText: Plugin<[], MdRoot> = () => tree => {
-  visit(tree, 'html', (node, index, parent: Parent | undefined) => {
-    if (!parent || index === undefined) return;
-    const text = { type: 'text' as const, value: node.value };
-    const flow = ['root', 'blockquote', 'listItem'].includes(parent.type);
-    parent.children.splice(index, 1, (flow ? { type: 'paragraph', children: [text] } : text) as Parent['children'][number]);
-  });
-};
-
-const isExternal = (h: unknown) => typeof h === 'string' && /^https?:\/\//i.test(h);
-const rehypeLinkRel = (rel: string, blank: boolean): Plugin<[], HRoot> => () => tree => {
-  visit(tree, 'element', (el: Element) => {
-    if (el.tagName !== 'a') return;
-    el.properties = { ...el.properties, rel: rel.split(' ') };
-    if (blank && isExternal(el.properties.href)) el.properties.target = '_blank';
   });
 };
 
@@ -115,12 +99,6 @@ const articleSchema: Schema = {
   protocols: { ...defaultSchema.protocols, src: ['https'] },
 };
 
-const commentSchema: Schema = {
-  tagNames: ['p', 'strong', 'em', 'code', 'pre', 'a', 'br', 'ul', 'ol', 'li', 'blockquote'],
-  attributes: { a: ['href'] },
-  protocols: { href: ['http', 'https', 'mailto'] },
-};
-
 const articlePipeline = (mediaHost?: string) => unified()
   .use(remarkParse).use(remarkGfm).use(remarkMark).use(remarkHtmlAsText)
   .use(remarkRehype, { allowDangerousHtml: false })
@@ -136,17 +114,9 @@ const articlePipeline = (mediaHost?: string) => unified()
 const article = articlePipeline();
 const previews = new Map<string, ReturnType<typeof articlePipeline>>();
 
-const comment = unified()
-  .use(remarkParse).use(remarkGfm).use(remarkHtmlAsText)
-  .use(remarkRehype, { allowDangerousHtml: false })
-  .use(rehypeSanitize, commentSchema)
-  .use(rehypeLinkRel('nofollow ugc noopener', false))
-  .use(rehypeStringify);
-
 /** `mediaHost` (editor preview): images not on that host render as a "Copy to my storage" placeholder. */
 export function renderArticle(md: string, { mediaHost }: { mediaHost?: string } = {}): string {
   if (!mediaHost) return String(article.processSync(md));
   if (!previews.has(mediaHost)) previews.set(mediaHost, articlePipeline(mediaHost));
   return String(previews.get(mediaHost)!.processSync(md));
 }
-export const renderComment = (md: string): string => String(comment.processSync(md));

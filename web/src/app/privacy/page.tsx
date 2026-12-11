@@ -50,6 +50,7 @@ export default function PrivacyPage() {
             <ul>
               <li>A record that you viewed the article expires automatically after 30 minutes, so reloading the page does not count twice.</li>
               <li>A record that you have read the article is kept, so each reader is counted once.</li>
+              <li>To stop scripts from inflating the counts, views are also counted per network (IP) address for 10 minutes, again as a salted SHA-256 hash, never the address itself.</li>
             </ul>
             <p>Clearing this site&apos;s data in your browser gives you a new id.</p>
 
@@ -66,7 +67,7 @@ export default function PrivacyPage() {
             </p>
 
             <H2>Accounts, comments, likes and subscriptions</H2>
-            <p>Accounts work as described here. Comments, likes and subscriptions are being added and work as described as each becomes available.</p>
+            <p>Accounts, comments and likes work as described here. Subscriptions are being added and will work as described once available.</p>
             <p>
               <strong className="text-bone">Accounts.</strong> You sign in with Google, through Amazon Cognito. From Google the site
               receives your name, your email address and your profile picture. Your profile keeps those, how you signed in and
@@ -78,7 +79,8 @@ export default function PrivacyPage() {
             </p>
             <p>
               <strong className="text-bone">Comments and likes</strong> are public and show your name and headline. You can edit
-              or delete your own comments.
+              or delete your own comments. A new comment or reply is emailed to me with your name and its first 200 characters.
+              To limit spam, the number of comments you post is counted per minute and per day; those counts expire on their own.
             </p>
             <p>
               <strong className="text-bone">Subscriptions.</strong> To get new articles you give your name and email, and if you

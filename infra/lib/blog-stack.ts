@@ -10,6 +10,7 @@ import * as apigw from 'aws-cdk-lib/aws-apigatewayv2';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as sns from 'aws-cdk-lib/aws-sns';
+import * as subs from 'aws-cdk-lib/aws-sns-subscriptions';
 import * as cw from 'aws-cdk-lib/aws-cloudwatch';
 import * as cwActions from 'aws-cdk-lib/aws-cloudwatch-actions';
 import { NodejsFunction } from 'aws-cdk-lib/aws-lambda-nodejs';
@@ -178,8 +179,8 @@ export class BlogStack extends cdk.Stack {
     publicFn.addToRolePolicy(new iam.PolicyStatement({
       actions: ['dynamodb:PutItem'], resources: [this.table.tableArn], conditions: leadingKeys('VIEW#*', 'READER#*'),
     }));
-    publicFn.addToRolePolicy(new iam.PolicyStatement({
-      actions: ['dynamodb:UpdateItem'], resources: [this.table.tableArn], conditions: leadingKeys('ART#*'),
+    publicFn.addToRolePolicy(new iam.PolicyStatement({ // STATS counters; RL# = the per-IP view limit (ruling R7-10)
+      actions: ['dynamodb:UpdateItem'], resources: [this.table.tableArn], conditions: leadingKeys('ART#*', 'RL#*'),
     }));
     // The visitor-hash salt: an SSM SecureString created out of band, read once per cold start.
     publicFn.addToRolePolicy(new iam.PolicyStatement({
@@ -192,17 +193,20 @@ export class BlogStack extends cdk.Stack {
       { method: apigw.HttpMethod.POST, path: '/blog/articles/{id}/view', auth: 'none' },
       { method: apigw.HttpMethod.GET, path: '/users/{sub}', auth: 'none' },
       { method: apigw.HttpMethod.GET, path: '/blog/articles/{id}/likes', auth: 'none' },
+      { method: apigw.HttpMethod.GET, path: '/blog/articles/{id}/comments', auth: 'none' },
     ]);
-    const siteStage = this.api.defaultStage!.node.defaultChild as apigw.CfnStage;
-    siteStage.routeSettings = {
-      'GET /blog/export': { ThrottlingRateLimit: 1, ThrottlingBurstLimit: 2 },
-      'POST /blog/articles/{id}/view': { ThrottlingRateLimit: 5, ThrottlingBurstLimit: 10 },
-    };
-    for (const r of publicRoutes) siteStage.node.addDependency(r);
 
-    // blog-user: the caller's profile (/me) and likes. Reads the table; writes only USER#/ART#/RL# items (ruling R7-11; a
-    // TransactWriteItems is authorised per item action). Reads and deletes the caller's Cognito user (ruling R7-2).
-    const userFn = this.fn('BlogUser', 'lambda/blog/user.ts', { TABLE_NAME: this.table.tableName, USER_POOL_ID: userPoolId });
+    // New comments and replies email the owner (design §9 author alerts). The subscription needs one click in its
+    // confirmation email after the deploy.
+    const alerts = new sns.Topic(this, 'AuthorAlerts', { topicName: 'blog-author-alerts' });
+    alerts.addSubscription(new subs.EmailSubscription('josuefotseu02@gmail.com'));
+
+    // blog-user: the caller's profile (/me), likes and comments. Reads the table; writes only USER#/ART#/RL# items (ruling
+    // R7-11; a TransactWriteItems is authorised per item action). Reads and deletes the caller's Cognito user (ruling R7-2).
+    const userFn = this.fn('BlogUser', 'lambda/blog/user.ts', {
+      TABLE_NAME: this.table.tableName, USER_POOL_ID: userPoolId, ALERTS_TOPIC_ARN: alerts.topicArn, SITE_URL: siteUrl,
+    });
+    alerts.grantPublish(userFn);
     this.table.grantReadData(userFn);
     userFn.addToRolePolicy(new iam.PolicyStatement({
       actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem'], resources: [this.table.tableArn],
@@ -211,8 +215,25 @@ export class BlogStack extends cdk.Stack {
     userFn.addToRolePolicy(new iam.PolicyStatement({
       actions: ['cognito-idp:AdminGetUser', 'cognito-idp:AdminDeleteUser'], resources: [this.userPool.userPoolArn],
     }));
-    this.addRoutes(userFn, (['GET', 'PUT', 'DELETE'] as const).flatMap((m) => ['/me', '/blog/articles/{id}/like']
-      .map((path) => ({ method: apigw.HttpMethod[m], path, auth: 'user' as const }))));
+    const userRoutes = this.addRoutes(userFn, [
+      ...(['GET', 'PUT', 'DELETE'] as const).flatMap((m) => ['/me', '/blog/articles/{id}/like']
+        .map((path) => ({ method: apigw.HttpMethod[m], path, auth: 'user' as const }))),
+      { method: apigw.HttpMethod.POST, path: '/blog/articles/{id}/comments', auth: 'user' },
+      { method: apigw.HttpMethod.PATCH, path: '/comments/{articleId}/{commentId}', auth: 'user' },
+      { method: apigw.HttpMethod.DELETE, path: '/comments/{articleId}/{commentId}', auth: 'user' },
+    ]);
+
+    // Route throttles (design §7). The stage must be created after the routes it names.
+    const commentWrite = { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 5 };
+    const siteStage = this.api.defaultStage!.node.defaultChild as apigw.CfnStage;
+    siteStage.routeSettings = {
+      'GET /blog/export': { ThrottlingRateLimit: 1, ThrottlingBurstLimit: 2 },
+      'POST /blog/articles/{id}/view': { ThrottlingRateLimit: 5, ThrottlingBurstLimit: 10 },
+      'POST /blog/articles/{id}/comments': commentWrite,
+      'PATCH /comments/{articleId}/{commentId}': commentWrite,
+      'DELETE /comments/{articleId}/{commentId}': commentWrite,
+    };
+    for (const r of [...publicRoutes, ...userRoutes]) siteStage.node.addDependency(r);
 
     // Pre-sign-up trigger (account linking, ruling R7-1). CDK cannot attach a trigger to an imported pool: the controller
     // sets the pool's LambdaConfig.PreSignUp to PreSignUpFnArn (describe -> merge -> update-user-pool) after the deploy.

@@ -3,8 +3,12 @@ import { SSMClient, GetParameterCommand } from '@aws-sdk/client-ssm';
 import { DynamoDBDocumentClient, GetCommand, QueryCommand, BatchGetCommand, PutCommand, UpdateCommand, type QueryCommandInput } from '@aws-sdk/lib-dynamodb';
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from 'aws-lambda';
 import { json, parseJson, routeKey } from './http';
-import { art, slugKey, seriesKey, statsKey, userKey, hashVisitor } from './keys';
-import type { BlogExport, PublicArticle, PublicProfile, Series, Category, Tag, Stats } from '../../../web/src/lib/blog/types';
+import { art, slugKey, seriesKey, statsKey, userKey, hashVisitor, ID_RE } from './keys';
+import { isLive, toPublicProfile, toComment } from './dto';
+import { hit } from './ratelimit';
+import type { BlogExport, PublicArticle, Series, Category, Tag, Stats } from '../../../web/src/lib/blog/types';
+
+export { toPublicProfile };
 
 export interface PublicDeps {
   ddb: DynamoDBDocumentClient;
@@ -18,26 +22,32 @@ type Item = Record<string, any>;
 type Res = APIGatewayProxyResultV2;
 
 const SLUG_RE = /^[a-z0-9-]{1,90}$/; // slugify caps at 80, lockSlug may add "-50"
-const ID_RE = /^[A-Za-z0-9-]{1,40}$/; // ULIDs; fixtures use other strings
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VIEW_TTL_S = 1800;
 const LIKERS_PAGE = 50;
+const THREADS_PAGE = 10;
+const VIEWS_PER_IP = 60, VIEW_WINDOW_S = 600; // per salted IP hash (ruling R7-10)
+const isLikeSk = (sk: string) => sk.startsWith('LIKE#') && UUID_RE.test(sk.slice(5));
+// CMT#<rootCreatedAt>#<rootId> then the path (root … this comment): 2–4 createdAt#id pairs in all
+const PAIR = String.raw`#\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z#[0-9A-Z]{26}`;
+const CMT_SK_RE = new RegExp(`^CMT${PAIR}(?:${PAIR}){1,3}$`);
+const isCmtSk = (sk: string) => CMT_SK_RE.test(sk);
 
-/** A likers cursor back to its key, or undefined unless it is exactly { pk: ART#<id>, sk: LIKE#<uuid> }. */
-function readCursor(raw: string, id: string): Item | undefined {
-  if (!raw || raw.length > 200 || !/^[A-Za-z0-9_-]+$/.test(raw)) return undefined;
+/** A cursor back to its key, or undefined unless it is exactly { pk: ART#<id>, sk } with an sk `skOk` accepts. */
+function readCursor(raw: string, id: string, skOk: (sk: string) => boolean): Item | undefined {
+  if (!raw || raw.length > 512 || !/^[A-Za-z0-9_-]+$/.test(raw)) return undefined;
   try {
     const k = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
     const ok = k && typeof k === 'object' && !Array.isArray(k) && Object.keys(k).length === 2 && k.pk === `ART#${id}`
-      && typeof k.sk === 'string' && k.sk.startsWith('LIKE#') && UUID_RE.test(k.sk.slice(5));
+      && typeof k.sk === 'string' && skOk(k.sk);
     return ok ? { pk: k.pk, sk: k.sk } : undefined;
   } catch {
     return undefined;
   }
 }
+const writeCursor = (k: Item) => Buffer.from(JSON.stringify({ pk: k.pk, sk: k.sk })).toString('base64url');
 const err = (status: number, error: string) => json(status, { error });
 const notFound = () => err(404, 'not_found');
-const isLive = (i: Item | undefined): i is Item => i?.status === 'published' && !!i.published && !!i.slug;
 
 function toPublic(i: Item, series: Map<string, Item>): PublicArticle {
   const p = i.published;
@@ -52,14 +62,6 @@ function toPublic(i: Item, series: Map<string, Item>): PublicArticle {
     ...(i.lastPublishedAt > i.publishedAt ? { updatedAt: i.lastPublishedAt } : {}),
     readingMinutes: p.readingMinutes ?? 1,
   };
-}
-
-/** The profile card (R7-7): no city, no provider, email only when the owner made it public. */
-export function toPublicProfile(p: Item): PublicProfile {
-  const out: PublicProfile = { sub: p.sub, name: p.name };
-  for (const f of ['picture', 'headline', 'profession', 'role', 'country'] as const) if (p[f]) out[f] = p[f];
-  if (p.emailPublic === true && p.email) out.email = p.email;
-  return out;
 }
 
 export function makePublicHandler({ ddb, tableName: TableName, getSalt, now = Date.now }: PublicDeps) {
@@ -153,8 +155,9 @@ export function makePublicHandler({ ddb, tableName: TableName, getSalt, now = Da
   /**
    * A view counts once per visitor per 30 minutes; a reader counts once ever. DynamoDB TTL deletes lag by up to 48 h,
    * so an expired VIEW item is treated as absent (`#ttl < :now`). Only salted hashes are stored.
-   * ponytail: the visitorId is client-chosen, so a script minting fresh UUIDs can inflate views/readers (bounded only by
-   * the 5 rps route throttle); upgrade = per-IP-hash cap with RL# TTL items, or a server-signed visitor token.
+   * The visitorId is client-chosen, so a script minting fresh UUIDs could inflate views/readers: each source IP (as a
+   * salted hash) gets 60 counted calls per 10 minutes, then 429 (ruling R7-10; the client hides counts on 429).
+   * ponytail: an IP-rotating script still gets through; upgrade = a server-signed visitor token.
    * READER# items deliberately have no TTL: lifetime unique readers.
    */
   async function view(e: APIGatewayProxyEventV2): Promise<Res> {
@@ -167,7 +170,10 @@ export function makePublicHandler({ ddb, tableName: TableName, getSalt, now = Da
     // throttle). Upgrade = a small `live` flag on the SLUG#/STATS item, read instead of the article.
     const a = await get(art(id));
     if (!isLive(a)) return notFound();
-    const h = hashVisitor(visitorId.toLowerCase(), await getSalt());
+    const salt = await getSalt();
+    const ip = e.requestContext?.http?.sourceIp ?? '';
+    if (!(await hit(ddb, TableName, 'view', hashVisitor(ip, salt), VIEWS_PER_IP, VIEW_WINDOW_S, now()))) return err(429, 'rate_limited');
+    const h = hashVisitor(visitorId.toLowerCase(), salt);
     const nowS = Math.floor(now() / 1000);
     if (await putOnce({ pk: `VIEW#${id}#${h}`, sk: 'V', ttl: nowS + VIEW_TTL_S },
       'attribute_not_exists(pk) OR #ttl < :now', { ExpressionAttributeNames: { '#ttl': 'ttl' }, ExpressionAttributeValues: { ':now': nowS } })) await add(id, 'views');
@@ -201,7 +207,7 @@ export function makePublicHandler({ ddb, tableName: TableName, getSalt, now = Da
     const raw = e.queryStringParameters?.cursor;
     let ExclusiveStartKey: Item | undefined;
     if (raw !== undefined) {
-      ExclusiveStartKey = readCursor(raw, id);
+      ExclusiveStartKey = readCursor(raw, id, isLikeSk);
       if (!ExclusiveStartKey) return err(400, 'invalid');
     }
     if (!isLive(await get(art(id)))) return notFound();
@@ -213,7 +219,48 @@ export function makePublicHandler({ ddb, tableName: TableName, getSalt, now = Da
     const found = new Map((await batchGet(subs.map(userKey))).map((p) => [p.sub as string, p]));
     const items = subs.flatMap((s) => (found.has(s) ? [toPublicProfile(found.get(s)!)] : []));
     const last = r.LastEvaluatedKey;
-    return json(200, { items, ...(last ? { cursor: Buffer.from(JSON.stringify({ pk: last.pk, sk: last.sk })).toString('base64url') } : {}) });
+    return json(200, { items, ...(last ? { cursor: writeCursor(last) } : {}) });
+  }
+
+  /**
+   * Comments of a live article (design §7): 10 threads per page, newest thread first, each whole. The sort key embeds
+   * the thread path, so a descending Query returns thread after thread, every reply included; reading stops at the
+   * first item of an 11th thread and the cursor is the last item kept. Authors come as profile cards (null when gone).
+   * ponytail: a page holds whole threads, so one huge thread makes one big page (the 6 MB Lambda response is far away).
+   */
+  async function comments(e: APIGatewayProxyEventV2): Promise<Res> {
+    const id = e.pathParameters?.id ?? '';
+    if (!ID_RE.test(id)) return err(400, 'invalid');
+    const raw = e.queryStringParameters?.cursor;
+    let ExclusiveStartKey: Item | undefined;
+    if (raw !== undefined) {
+      ExclusiveStartKey = readCursor(raw, id, isCmtSk);
+      if (!ExclusiveStartKey) return err(400, 'invalid');
+    }
+    if (!isLive(await get(art(id)))) return notFound();
+    const items: Item[] = [];
+    let roots = 0, root: string | undefined, more = false;
+    page: do {
+      const r = await ddb.send(new QueryCommand({
+        TableName, KeyConditionExpression: 'pk = :pk AND begins_with(sk, :sk)', ScanIndexForward: false, Limit: 100,
+        ExpressionAttributeValues: { ':pk': `ART#${id}`, ':sk': 'CMT#' }, ExclusiveStartKey, ConsistentRead: true,
+      }));
+      for (const c of r.Items ?? []) {
+        if (c.rootId !== root) {
+          if (roots === THREADS_PAGE) { more = true; break page; }
+          roots++;
+          root = c.rootId;
+        }
+        items.push(c);
+      }
+      ExclusiveStartKey = r.LastEvaluatedKey;
+    } while (ExclusiveStartKey);
+    const subs = [...new Set(items.filter((c) => !c.deleted).map((c) => c.authorSub as string))];
+    const found = new Map((await batchGet(subs.map(userKey))).map((p) => [p.sub as string, toPublicProfile(p)]));
+    return json(200, {
+      items: items.map((c) => toComment(c, found.get(c.authorSub) ?? null)),
+      ...(more ? { cursor: writeCursor(items[items.length - 1]) } : {}),
+    });
   }
 
   const routes: Record<string, (e: APIGatewayProxyEventV2) => Promise<Res>> = {
@@ -223,6 +270,7 @@ export function makePublicHandler({ ddb, tableName: TableName, getSalt, now = Da
     'POST /blog/articles/{id}/view': view,
     'GET /users/{sub}': userProfile,
     'GET /blog/articles/{id}/likes': likers,
+    'GET /blog/articles/{id}/comments': comments,
   };
 
   return async (e: APIGatewayProxyEventV2): Promise<Res> => {

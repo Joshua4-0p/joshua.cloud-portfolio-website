@@ -57,13 +57,16 @@ export interface Profile {
 export type PublicProfile = Pick<Profile, 'sub' | 'name' | 'picture' | 'headline' | 'profession' | 'role' | 'country' | 'email'>;
 /** GET /me: the caller's own profile. `created` only on the call that created it (first sign-in). */
 export type MyProfile = Profile & { email: string; emailPublic: boolean; created?: true };
+/** A comment or reply. `author` null = the profile is gone ("Deleted user") or the comment is deleted. */
 export interface CommentDTO {
   id: string;
+  articleId: string;
   parentId?: string;
   rootId: string;
   depth: 1 | 2 | 3;
+  /** empty when deleted */
   body: string;
-  author: Profile | null;
+  author: PublicProfile | null;
   createdAt: string;
   updatedAt?: string;
   deleted?: boolean;

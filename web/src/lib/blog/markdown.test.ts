@@ -54,7 +54,7 @@ describe('renderArticle', () => {
 });
 
 describe('renderComment', () => {
-  it('drops images, headings and raw HTML', () => {
+  it('comment renderer drops images, headings and raw HTML', () => {
     const h = renderComment('# Title\n\n![x](https://a/b.png)\n\n<b onclick=x>hi</b> <script>alert(1)</script>');
     expect(h).not.toMatch(/<h1|<img|<b |<script/);
     expect(h).toContain('&#x3C;script>alert(1)&#x3C;/script>');
@@ -62,6 +62,17 @@ describe('renderComment', () => {
   });
   it('link rel', () => expect(renderComment('[x](https://example.com)')).toContain('rel="nofollow ugc noopener"'));
   it('keeps basic formatting', () => expect(renderComment('**a** `b`')).toContain('<strong>a</strong> <code>b</code>'));
+  it('keeps italics, code blocks and paragraphs; drops tables, javascript: links and handlers', () => {
+    const h = renderComment('*a*\n\n```js\nx < 1\n```\n\n|a|b|\n|-|-|\n|1|2|\n\n[x](javascript:alert(1)) [y](https://ok.example)');
+    expect(h).toContain('<em>a</em>');
+    expect(h).toContain('<pre><code>x &#x3C; 1\n</code></pre>');
+    expect(h).not.toMatch(/<table|<td|<th|javascript:|class=|on\w+=/);
+    expect(h).toContain('<a href="https://ok.example" rel="nofollow ugc noopener">y</a>');
+  });
+  it('lives in its own small module (the comments chunk must not carry the article pipeline)', async () => {
+    const m = await import('./comment-markdown');
+    expect(m.renderComment('**b**')).toBe('<p><strong>b</strong></p>');
+  });
 });
 
 describe('scroll boxes', () => {

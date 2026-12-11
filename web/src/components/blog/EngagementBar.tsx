@@ -9,7 +9,7 @@ import ShareMenu from './ShareMenu';
 const icon = { viewBox: '0 0 24 24', className: 'h-5 w-5', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinejoin: 'round' as const, 'aria-hidden': true };
 
 /**
- * Like, "Liked by", comments and Share. The article page places it: a sticky side rail at ≥ 1024 px, a bar pinned to
+ * Like, "Liked by", the comment count (a link to #comments) and Share. The article page places it: a sticky side rail at ≥ 1024 px, a bar pinned to
  * the bottom of the article below that (being sticky, it is also what the share menu and the likers panel are
  * positioned against below 1024 px). Counts come from the page's shared stats GET and follow its updates (R7-9).
  */
@@ -29,10 +29,10 @@ export default function EngagementBar({ articleId, slug, url, title, className =
         <>
           <LikeButton articleId={articleId} slug={slug} likes={stats.likes} />
           <LikersList articleId={articleId} />
-          <p className={count} data-slot="comment">
+          <a href="#comments" className={`${count} rounded-full hover:text-copper-hi`} data-slot="comment">
             <svg {...icon}><path d="M4 5h16v11H9l-5 4z" /></svg>
-            <span aria-hidden="true">{stats.comments}</span><span className="sr-only">{stats.comments} {stats.comments === 1 ? 'comment' : 'comments'}</span>
-          </p>
+            <span aria-hidden="true">{stats.comments}</span><span className="sr-only">{stats.comments} {stats.comments === 1 ? 'comment' : 'comments'}, go to comments</span>
+          </a>
         </>
       )}
       <ShareMenu url={url} title={title} />

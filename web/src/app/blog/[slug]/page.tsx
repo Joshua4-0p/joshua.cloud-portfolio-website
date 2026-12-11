@@ -11,6 +11,7 @@ import LiveCounts from '@/components/blog/LiveCounts';
 import ArticleGone from '@/components/blog/ArticleGone';
 import SeriesBox from '@/components/blog/SeriesBox';
 import EngagementBar from '@/components/blog/EngagementBar';
+import CommentsSection from '@/components/blog/CommentsSection';
 
 // Static export: only the slugs in .blog/blog.json exist; `output: 'export'` needs at least one param.
 export const dynamicParams = false;
@@ -108,6 +109,7 @@ export default async function ArticlePage({ params }: PageProps<'/blog/[slug]'>)
         </div>
         {nav && <SeriesBox nav={nav} className="mt-16" />}
       </article>
+      <CommentsSection articleId={a.id} slug={a.slug} />
       {related.length > 0 && (
         <section data-related data-pagefind-ignore aria-labelledby="related-title" className="mt-20 border-t rule pt-10 lg:col-start-2">
           <h2 id="related-title" className="font-mono text-xs tracking-[0.25em] text-copper-hi">RELATED</h2>

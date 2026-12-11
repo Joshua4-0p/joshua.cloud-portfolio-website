@@ -205,7 +205,7 @@ describe('BlogStack', { timeout: 30_000 }, () => { // each new BlogStack bundles
     const readOnly = /^dynamodb:(BatchGetItem|GetItem|Query|Scan|ConditionCheckItem|DescribeTable|GetRecords|GetShardIterator)$/;
     const leading = (a: string) => stmts.filter((s) => [s.Action].flat().includes(a)).map((s) => s.Condition);
     expect(leading('dynamodb:PutItem')).toEqual([{ 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['VIEW#*', 'READER#*'] } }]);
-    expect(leading('dynamodb:UpdateItem')).toEqual([{ 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['ART#*'] } }]);
+    expect(leading('dynamodb:UpdateItem')).toEqual([{ 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['ART#*', 'RL#*'] } }]);
     const ssm = stmts.filter((s) => [s.Action].flat().some((a: string) => a.startsWith('ssm:')));
     expect(ssm).toHaveLength(1);
     expect(ssm[0].Action).toBe('ssm:GetParameter');
@@ -294,9 +294,41 @@ describe('BlogStack', { timeout: 30_000 }, () => { // each new BlogStack bundles
     expect(writes[0].Condition).toEqual({ 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['USER#*', 'ART#*', 'RL#*'] } });
     const idp = stmts.filter((s) => [s.Action].flat().some((a: string) => a.startsWith('cognito-idp:')));
     expect(idp).toEqual([expect.objectContaining({ Action: ['cognito-idp:AdminGetUser', 'cognito-idp:AdminDeleteUser'], Resource: POOL_ARN })]);
-    for (const a of stmts.flatMap((s) => [s.Action].flat()).filter((a) => !/^(dynamodb:(PutItem|UpdateItem|DeleteItem)|cognito-idp:Admin(Get|Delete)User)$/.test(a))) {
+    const publish = stmts.filter((s) => [s.Action].flat().includes('sns:Publish'));
+    expect(publish).toEqual([expect.objectContaining({ Action: 'sns:Publish', Resource: { Ref: expect.stringMatching(/^AuthorAlerts/) } })]);
+    for (const a of stmts.flatMap((s) => [s.Action].flat()).filter((a) => !/^(dynamodb:(PutItem|UpdateItem|DeleteItem)|cognito-idp:Admin(Get|Delete)User|sns:Publish)$/.test(a))) {
       expect(a).toMatch(readOnly);
     }
+  });
+
+  it('comments: POST on blog-user, PATCH/DELETE /comments/{articleId}/{commentId} on blog-user, GET list public; writes 2 rps / burst 5', () => {
+    const site = Object.entries(apis()).find(([, a]) => a.Properties.Name === 'blog-api')![0];
+    const routes = Object.values(t.findResources('AWS::ApiGatewayV2::Route')).map((r: any) => r.Properties).filter((r) => r.ApiId.Ref === site);
+    const target = (key: string) => JSON.stringify(routes.find((x) => x.RouteKey === key)?.Target);
+    const writes = ['POST /blog/articles/{id}/comments', 'PATCH /comments/{articleId}/{commentId}', 'DELETE /comments/{articleId}/{commentId}'];
+    for (const key of writes) {
+      expect(routes.find((x) => x.RouteKey === key)?.AuthorizationType, key).toBe('JWT');
+      expect(target(key)).toBe(target('GET /me'));
+    }
+    expect(routes.find((x) => x.RouteKey === 'GET /blog/articles/{id}/comments')?.AuthorizationType ?? 'NONE').toBe('NONE');
+    expect(target('GET /blog/articles/{id}/comments')).toBe(target('GET /users/{sub}'));
+    const [stageId, stage] = Object.entries(t.findResources('AWS::ApiGatewayV2::Stage')).find(([, s]: any) => s.Properties.ApiId.Ref === site)! as [string, any];
+    for (const key of writes) expect(stage.Properties.RouteSettings[key], key).toEqual({ ThrottlingRateLimit: 2, ThrottlingBurstLimit: 5 });
+    expect(stage.Properties.RouteSettings['POST /blog/articles/{id}/view']).toEqual({ ThrottlingRateLimit: 5, ThrottlingBurstLimit: 10 });
+    // a stage's RouteSettings may only name routes that already exist
+    const routeIds = Object.entries(t.findResources('AWS::ApiGatewayV2::Route'))
+      .filter(([, r]: any) => writes.includes(r.Properties.RouteKey)).map(([id]) => id);
+    expect(t.toJSON().Resources[stageId].DependsOn).toEqual(expect.arrayContaining(routeIds));
+  });
+
+  it('author alerts: SNS topic blog-author-alerts with the owner email subscription; blog-user gets its ARN and the site URL', () => {
+    t.hasResourceProperties('AWS::SNS::Topic', { TopicName: 'blog-author-alerts' });
+    t.hasResourceProperties('AWS::SNS::Subscription', {
+      Protocol: 'email', Endpoint: 'josuefotseu02@gmail.com', TopicArn: { Ref: Match.stringLikeRegexp('^AuthorAlerts') },
+    });
+    t.hasResourceProperties('AWS::Lambda::Function', { Environment: { Variables: {
+      USER_POOL_ID: 'us-east-1_PDZIZtYgE', ALERTS_TOPIC_ARN: { Ref: Match.stringLikeRegexp('^AuthorAlerts') }, SITE_URL: 'https://example.com',
+    } } });
   });
 
   it('presignup (R7-1): ListUsers, AdminListGroupsForUser and AdminLinkProviderForUser on the pool only, invocable by Cognito for this pool, ARN output', () => {

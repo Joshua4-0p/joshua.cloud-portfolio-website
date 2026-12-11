@@ -10,11 +10,11 @@ export const KEY = `oidc.user:${ISSUER}:e2e-site-client`;
 export const SUB = '0b5f7c2e-1111-4a2b-9c3d-123456789abc';
 export const ARTICLE = '/blog/hello-cloud/';
 
-/** The session oidc-client-ts would have stored after a sign-in. */
-export async function seedSession(page: Page, profile: Record<string, unknown> = { sub: SUB, name: 'Ada Lovelace' }) {
+/** The session oidc-client-ts would have stored after a sign-in. `access` adds access-token claims (e.g. cognito:groups). */
+export async function seedSession(page: Page, profile: Record<string, unknown> = { sub: SUB, name: 'Ada Lovelace' }, access: Record<string, unknown> = {}) {
   const exp = Math.floor(Date.now() / 1000) + 3600;
   const user = {
-    id_token: jwt(profile), access_token: jwt({ sub: SUB, username: `Google_${SUB}`, exp }), refresh_token: 'r',
+    id_token: jwt(profile), access_token: jwt({ sub: profile.sub ?? SUB, username: `Google_${profile.sub ?? SUB}`, exp, ...access }), refresh_token: 'r',
     token_type: 'Bearer', scope: 'openid email profile', expires_at: exp, profile,
   };
   // once per tab, so signing out really signs out

@@ -41,10 +41,12 @@ export default function LikeButton({ articleId, slug, likes }: { articleId: stri
   }, [error]);
 
   const shown = mine ?? { liked: false, likes };
+  // Offline, or the chunk is gone after a deploy: say so instead of an unhandled rejection.
+  const startSignIn = () => signIn().catch(() => setError('Sign-in could not start. Try again.'));
 
   async function toggle() {
     if (busy.current) return;
-    if (!signedIn()) return signIn();
+    if (!signedIn()) return startSignIn();
     busy.current = clicked.current = true;
     const before = shown;
     setMine({ liked: !before.liked, likes: Math.max(0, before.likes + (before.liked ? -1 : 1)) });
@@ -53,7 +55,7 @@ export default function LikeButton({ articleId, slug, likes }: { articleId: stri
     busy.current = false;
     if (r.ok) return settle(r.data);
     setMine(before);
-    if (r.status === 401) return signIn(); // the stored session could not be refreshed
+    if (r.status === 401) return startSignIn(); // the stored session could not be refreshed
     setError(r.status === 404 ? 'This article is no longer available' : 'Your like was not saved. Try again.');
   }
 

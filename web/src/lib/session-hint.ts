@@ -28,6 +28,17 @@ export function parseSessionHint(raw: string | null, nowS = Date.now() / 1000): 
   }
 }
 
+/** The stored access token's `cognito:groups` (to show the admin's Delete on others' comments; the API decides). */
+export function hintGroups(raw: string | null): string[] {
+  try {
+    const p = String(JSON.parse(raw ?? '').access_token).split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const g = JSON.parse(atob(p))['cognito:groups'];
+    return Array.isArray(g) ? g.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
 /** Same-tab changes are announced with this event (the `storage` event fires only in other tabs). */
 export const SESSION_EVENT = 'blog:session';
 export function subscribeSession(cb: () => void): () => void {
