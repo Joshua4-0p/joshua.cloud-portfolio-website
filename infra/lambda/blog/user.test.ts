@@ -54,7 +54,11 @@ beforeEach(() => {
   }));
   ddbMock.on(TransactWriteCommand).callsFake((i) => {
     const items = i.TransactItems as Item[];
-    for (const t of items) if (t.Delete && !table.has(k(t.Delete.Key))) throw Object.assign(new Error('cancel'), { name: 'TransactionCanceledException' });
+    if (items.some((t) => t.Delete && !table.has(k(t.Delete.Key)))) {
+      throw Object.assign(new Error('cancel'), {
+        name: 'TransactionCanceledException', CancellationReasons: items.map((t) => ({ Code: t.Delete ? 'ConditionalCheckFailed' : 'None' })),
+      });
+    }
     for (const t of items) {
       if (t.Delete) table.delete(k(t.Delete.Key));
       if (t.Update) {
@@ -89,6 +93,11 @@ describe('GET /me', () => {
     expect(cip.commandCalls(AdminGetUserCommand)).toHaveLength(1);
   });
 
+  it('the name from Cognito goes through the same cleaner', async () => {
+    cip.on(AdminGetUserCommand).resolves({ UserAttributes: [{ Name: 'name', Value: ' \u202EAda\u0007 ' }, { Name: 'email', Value: 'a@example.com' }] });
+    expect((await call('GET /me')).body.name).toBe('Ada');
+  });
+
   it('an email-code user gets provider email; a non-https picture is dropped', async () => {
     cip.on(AdminGetUserCommand).resolves({ UserAttributes: [{ Name: 'name', Value: 'Bo' }, { Name: 'email', Value: 'bo@example.com' }, { Name: 'picture', Value: 'javascript:alert(1)' }] });
     const r = await call('GET /me');
@@ -121,9 +130,9 @@ describe('PUT /me', () => {
     expect(ddbMock.commandCalls(UpdateCommand)).toHaveLength(1);
   });
 
-  it('strips control characters, clears empty optional fields, refuses an empty name and wrong types', async () => {
-    await call('PUT /me', { city: 'Buea', country: 'Came\u0000roon\n' });
-    expect(table.get(`USER#${ME}|PROFILE`)).toMatchObject({ city: 'Buea', country: 'Cameroon' });
+  it('strips control and format characters, clears empty optional fields, refuses an empty name and wrong types', async () => {
+    await call('PUT /me', { city: 'Buea', country: 'Came\u0000roon\n', headline: '\u202Eevil\u202C x' });
+    expect(table.get(`USER#${ME}|PROFILE`)).toMatchObject({ city: 'Buea', country: 'Cameroon', headline: 'evil x' });
     await call('PUT /me', { city: '   ' });
     expect(table.get(`USER#${ME}|PROFILE`)!.city).toBeUndefined();
     for (const b of [{ name: ' ' }, { name: 5 }, { emailPublic: 'yes' }, [], 'nope']) expect((await call('PUT /me', b)).status).toBe(400);
@@ -168,6 +177,17 @@ describe('DELETE /me', () => {
     expect((await call('DELETE /me')).status).toBe(204);
     expect(table.get('ART#a|STATS')!.likes).toBe(0);
     expect(table.has('ART#gone|STATS')).toBe(false); // never decremented for a like that no longer exists
+  });
+
+  it('a transaction conflict (not a missing like) fails the request before the profile or Cognito user is touched', async () => {
+    put(profile(ME)); put(like('a', ME)); put({ pk: 'ART#a', sk: 'STATS', likes: 1 });
+    ddbMock.on(TransactWriteCommand).rejects(Object.assign(new Error('cancel'), {
+      name: 'TransactionCanceledException', CancellationReasons: [{ Code: 'None' }, { Code: 'TransactionConflict' }],
+    }));
+    expect((await call('DELETE /me')).status).toBe(500);
+    expect(table.has(`USER#${ME}|PROFILE`)).toBe(true);
+    expect(table.has(`ART#a|LIKE#${ME}`)).toBe(true);
+    expect(cip.commandCalls(AdminDeleteUserCommand)).toHaveLength(0);
   });
 
   it('Cognito user is deleted last', async () => {

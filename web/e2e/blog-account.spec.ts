@@ -223,8 +223,9 @@ test('R7-5: the sign-in library is not in the JS of /, /blog/ or an article', as
   await page.goto('/');
   await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Your account' })).toBeVisible();
   await page.waitForLoadState('networkidle');
-  const bodies = await Promise.all(scripts);
+  const bodies = (await Promise.all(scripts)).filter(Boolean); // only bodies that actually loaded count
   expect(bodies.length).toBeGreaterThan(3);
+  expect(bodies.some((b) => b.includes('useSyncExternalStore') || b.length > 50_000)).toBe(true); // the React runtime was read
   expect(bodies.filter((b) => b.includes('signinRedirect'))).toHaveLength(0);
 });
 

@@ -287,10 +287,10 @@ describe('BlogStack', { timeout: 30_000 }, () => { // each new BlogStack bundles
     }
   });
 
-  it('presignup (R7-1): ListUsers + AdminLinkProviderForUser on the pool only, invocable by Cognito for this pool, ARN output', () => {
+  it('presignup (R7-1): ListUsers, AdminListGroupsForUser and AdminLinkProviderForUser on the pool only, invocable by Cognito for this pool, ARN output', () => {
     const stmts = stmtsOf('BlogPreSignUpFn');
     expect(stmts.filter((s) => !JSON.stringify(s.Action).includes('logs:'))).toEqual([
-      expect.objectContaining({ Action: ['cognito-idp:ListUsers', 'cognito-idp:AdminLinkProviderForUser'], Resource: POOL_ARN }),
+      expect.objectContaining({ Action: ['cognito-idp:ListUsers', 'cognito-idp:AdminListGroupsForUser', 'cognito-idp:AdminLinkProviderForUser'], Resource: POOL_ARN }),
     ]);
     t.hasResourceProperties('AWS::Lambda::Permission', {
       Action: 'lambda:InvokeFunction', Principal: 'cognito-idp.amazonaws.com', SourceArn: POOL_ARN,

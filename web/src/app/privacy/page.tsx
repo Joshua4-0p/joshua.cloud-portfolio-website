@@ -91,7 +91,7 @@ export default function PrivacyPage() {
 
             <H2>Deleting your data</H2>
             <ul>
-              <li>Delete your account from <Link className={link} href="/account/">your account page</Link> : your profile, your likes and your sign-in are deleted, and your comments show as &ldquo;Deleted user&rdquo;.</li>
+              <li>Delete your account from <Link className={link} href="/account/">your account page</Link>: your profile, your likes and your sign-in are deleted, and your comments show as &ldquo;Deleted user&rdquo;.</li>
               <li>Unsubscribe with the link in any email, or remove yourself entirely from your subscription preferences.</li>
               <li>Or email me at {mail} and I will delete what the site holds about you.</li>
               <li>To delete what is kept only in your browser, clear this site&apos;s data in your browser settings.</li>

@@ -216,7 +216,7 @@ export class BlogStack extends cdk.Stack {
     // sets the pool's LambdaConfig.PreSignUp to PreSignUpFnArn (describe -> merge -> update-user-pool) after the deploy.
     const preSignUpFn = this.fn('BlogPreSignUp', 'lambda/blog/presignup.ts', {});
     preSignUpFn.addToRolePolicy(new iam.PolicyStatement({
-      actions: ['cognito-idp:ListUsers', 'cognito-idp:AdminLinkProviderForUser'], resources: [this.userPool.userPoolArn],
+      actions: ['cognito-idp:ListUsers', 'cognito-idp:AdminListGroupsForUser', 'cognito-idp:AdminLinkProviderForUser'], resources: [this.userPool.userPoolArn],
     }));
     preSignUpFn.addPermission('CognitoInvoke', {
       principal: new iam.ServicePrincipal('cognito-idp.amazonaws.com'), sourceArn: this.userPool.userPoolArn,

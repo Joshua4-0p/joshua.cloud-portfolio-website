@@ -23,6 +23,8 @@ const TEXT_FIELDS = ['name', 'headline', 'profession', 'role', 'country', 'city'
 const err = (status: number, error: string) => json(status, { error });
 const bad = () => err(400, 'invalid');
 const isName = (e: unknown, name: string) => (e as Error | undefined)?.name === name;
+/** Control and format characters (incl. bidi overrides such as U+202E) removed, then trimmed. */
+const cleanText = (v: string) => v.replace(/[\p{Cc}\p{Cf}]/gu, '').trim();
 
 function toMe(p: Item): MyProfile {
   const out: MyProfile = { sub: p.sub, name: p.name, email: p.email ?? '', emailPublic: p.emailPublic === true };
@@ -47,7 +49,7 @@ export function makeUserHandler({ ddb, cognito, tableName: TableName, userPoolId
     const a = Object.fromEntries((u.UserAttributes ?? []).map((x) => [x.Name, x.Value ?? '']));
     const item: Item = {
       ...userKey(c.sub), sub: c.sub,
-      name: (a.name ?? '').slice(0, LIMITS.profileChars).trim() || 'Reader',
+      name: cleanText(cleanText(a.name ?? '').slice(0, LIMITS.profileChars)) || 'Reader',
       ...(/^https:\/\//.test(a.picture ?? '') ? { picture: a.picture } : {}),
       provider: /"providerName"\s*:\s*"Google"/i.test(a.identities ?? '') ? 'google' : 'email',
       email: a.email ?? '', emailPublic: false, createdAt: new Date(now()).toISOString(),
@@ -69,7 +71,7 @@ export function makeUserHandler({ ddb, cognito, tableName: TableName, userPoolId
       const v = body[f];
       if (v === undefined) continue;
       if (typeof v !== 'string') return bad();
-      const clean = v.replace(/\p{Cc}/gu, '').trim();
+      const clean = cleanText(v);
       if (clean.length > LIMITS.profileChars || (f === 'name' && !clean)) return bad();
       if (clean) set[f] = clean; else remove.push(f);
     }
@@ -103,8 +105,13 @@ export function makeUserHandler({ ddb, cognito, tableName: TableName, userPoolId
 
   /**
    * Data first, the Cognito user last, so a failure part-way can simply be retried. Each like is removed with its
-   * count decrement in one transaction; a like already gone (a stale GSI entry on retry) cancels its transaction and is
-   * skipped. Comments stay: with no profile their author shows as "Deleted user".
+   * count decrement in one transaction; a like already gone (a stale GSI entry on retry) fails its condition and is
+   * skipped. Any other cancellation (a conflict with a view's STATS update, throttling) fails the request before the
+   * profile or the Cognito user is touched, so the retry is still possible. Comments stay: with no profile their author
+   * shows as "Deleted user".
+   * ponytail: one transaction per like, sequential, inside the 10 s Lambda; a heavy liker may time out part-way and need
+   * a retry, which finishes the job. The GSI query is eventually consistent, so a like made seconds before can be missed;
+   * upgrade = a batched/queued cleanup job.
    */
   async function deleteMe(c: Claims): Promise<Res> {
     if (!c.username) return err(401, 'unauthorized');
@@ -125,7 +132,9 @@ export function makeUserHandler({ ddb, cognito, tableName: TableName, userPoolId
           { Update: { TableName, Key: statsKey(String(l.pk).slice(4)), UpdateExpression: 'ADD likes :d', ExpressionAttributeValues: { ':d': -1 } } },
         ] }));
       } catch (x) {
-        if (!isName(x, 'TransactionCanceledException')) throw x;
+        const gone = isName(x, 'TransactionCanceledException')
+          && (x as { CancellationReasons?: { Code?: string }[] }).CancellationReasons?.[0]?.Code === 'ConditionalCheckFailed';
+        if (!gone) throw x;
       }
     }
     await ddb.send(new DeleteCommand({ TableName, Key: userKey(c.sub) }));
