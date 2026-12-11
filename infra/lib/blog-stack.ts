@@ -85,7 +85,10 @@ export class BlogStack extends cdk.Stack {
     this.userPool = cognito.UserPool.fromUserPoolId(this, 'UserPool', userPoolId);
     new cognito.CfnUserPoolGroup(this, 'AdminGroup', { userPoolId, groupName: 'admin', description: 'Blog administrators' });
 
-    const mkClient = (cid: string, name: string, callbackUrls: string[], logoutUrls: string[]) => {
+    // Email one-time-code sign-in (pool already allows EMAIL_OTP via SES; sandbox = verified addresses only).
+    // Phase 9 deploys with `-c emailSignIn=true`. Site client only; the admin client stays Google-only (design 16).
+    const emailSignIn = ctx('emailSignIn') === 'true';
+    const mkClient = (cid: string, name: string, callbackUrls: string[], logoutUrls: string[], email = false) => {
       const c = new cognito.UserPoolClient(this, cid, {
         userPool: this.userPool,
         userPoolClientName: name,
@@ -96,10 +99,15 @@ export class BlogStack extends cdk.Stack {
           callbackUrls, logoutUrls,
         },
         // Google only; the IdP lives outside this stack, referenced by name.
-        supportedIdentityProviders: [cognito.UserPoolClientIdentityProvider.custom('Google')],
+        supportedIdentityProviders: [
+          ...(email ? [cognito.UserPoolClientIdentityProvider.COGNITO] : []),
+          cognito.UserPoolClientIdentityProvider.custom('Google'),
+        ],
         refreshTokenRotationGracePeriod: cdk.Duration.seconds(30),
         preventUserExistenceErrors: true,
       });
+      // CDK's authFlows.user emits ALLOW_USER_AUTH only; refresh tokens need ALLOW_REFRESH_TOKEN_AUTH listed too.
+      if (email) (c.node.defaultChild as cognito.CfnUserPoolClient).explicitAuthFlows = ['ALLOW_USER_AUTH', 'ALLOW_REFRESH_TOKEN_AUTH'];
       // Managed login v2 shows an error page for a client with no branding style.
       // ponytail: minimal settings (dark scheme, page background, primary button); refine in the branding designer.
       const button = { defaults: { backgroundColor: COPPER, textColor: BONE }, hover: { backgroundColor: COPPER_HI, textColor: INK } };
@@ -118,7 +126,7 @@ export class BlogStack extends cdk.Stack {
       return c;
     };
     this.client = mkClient('SiteClient', 'blog-site',
-      [`${siteUrl}/account/`, 'http://localhost:3000/account/'], [`${siteUrl}/`, 'http://localhost:3000/']);
+      [`${siteUrl}/account/`, 'http://localhost:3000/account/'], [`${siteUrl}/`, 'http://localhost:3000/'], emailSignIn);
     this.adminClient = mkClient('AdminClient', 'blog-admin',
       adminOrigins.map((o) => `${o}/`), adminOrigins.map((o) => `${o}/`));
 

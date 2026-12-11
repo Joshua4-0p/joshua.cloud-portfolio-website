@@ -46,6 +46,30 @@ describe('BlogStack', { timeout: 30_000 }, () => { // each new BlogStack bundles
     t.resourceCountIs('AWS::Cognito::UserPoolIdentityProvider', 0);
     t.resourceCountIs('AWS::Cognito::UserPoolDomain', 0);
     t.resourceCountIs('AWS::SecretsManager::Secret', 0);
+    t.resourceCountIs('AWS::SES::EmailIdentity', 0);
+  });
+
+  describe('emailSignIn switch', () => {
+    const withFlag = (v?: string) => Template.fromStack(new BlogStack(new App({ context: {
+      siteUrl: 'https://example.com', adminUrl: 'https://admin.example.net', ...(v ? { emailSignIn: v } : {}),
+    } }), 'E', { env }));
+    const byName = (tt: Template, n: string) =>
+      Object.values(tt.findResources('AWS::Cognito::UserPoolClient')).map((c: any) => c.Properties).find((c) => c.ClientName === n);
+
+    it('site client supports COGNITO and Google when emailSignIn=true', () => {
+      const c = byName(withFlag('true'), 'blog-site');
+      expect(c.SupportedIdentityProviders).toEqual(expect.arrayContaining(['COGNITO', 'Google']));
+      expect(c.ExplicitAuthFlows).toEqual(expect.arrayContaining(['ALLOW_USER_AUTH', 'ALLOW_REFRESH_TOKEN_AUTH']));
+    });
+
+    it('site client stays Google-only by default', () => {
+      expect(byName(withFlag(), 'blog-site').SupportedIdentityProviders).toEqual(['Google']);
+      expect(byName(withFlag('false'), 'blog-site').SupportedIdentityProviders).toEqual(['Google']);
+    });
+
+    it('admin client stays Google-only even with emailSignIn=true', () => {
+      expect(byName(withFlag('true'), 'blog-admin').SupportedIdentityProviders).toEqual(['Google']);
+    });
   });
 
   it('admin group is created on the imported pool', () => {
