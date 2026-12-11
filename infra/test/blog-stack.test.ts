@@ -49,17 +49,18 @@ describe('BlogStack', { timeout: 30_000 }, () => { // each new BlogStack bundles
     t.resourceCountIs('AWS::SES::EmailIdentity', 0);
   });
 
-  describe('emailSignIn switch', () => {
-    const withFlag = (v?: string) => Template.fromStack(new BlogStack(new App({ context: {
+  describe('emailSignIn switch', { timeout: 120_000 }, () => { // up to two fresh synths in one test
+    const synths = new Map<string, Template>(); // one esbuild-bundled synth per flag value, shared by the tests below
+    const withFlag = (v?: string) => synths.get(v ?? '') ?? synths.set(v ?? '', Template.fromStack(new BlogStack(new App({ context: {
       siteUrl: 'https://example.com', adminUrl: 'https://admin.example.net', ...(v ? { emailSignIn: v } : {}),
-    } }), 'E', { env }));
+    } }), 'E', { env }))).get(v ?? '')!;
     const byName = (tt: Template, n: string) =>
       Object.values(tt.findResources('AWS::Cognito::UserPoolClient')).map((c: any) => c.Properties).find((c) => c.ClientName === n);
 
     it('site client supports COGNITO and Google when emailSignIn=true', () => {
       const c = byName(withFlag('true'), 'blog-site');
       expect(c.SupportedIdentityProviders).toEqual(expect.arrayContaining(['COGNITO', 'Google']));
-      expect(c.ExplicitAuthFlows).toEqual(expect.arrayContaining(['ALLOW_USER_AUTH', 'ALLOW_REFRESH_TOKEN_AUTH']));
+      expect(c.ExplicitAuthFlows).toEqual(['ALLOW_USER_AUTH']); // rotation is on: ALLOW_REFRESH_TOKEN_AUTH is refused by Cognito
     });
 
     it('site client stays Google-only by default', () => {

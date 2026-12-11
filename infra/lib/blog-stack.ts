@@ -106,8 +106,9 @@ export class BlogStack extends cdk.Stack {
         refreshTokenRotationGracePeriod: cdk.Duration.seconds(30),
         preventUserExistenceErrors: true,
       });
-      // CDK's authFlows.user emits ALLOW_USER_AUTH only; refresh tokens need ALLOW_REFRESH_TOKEN_AUTH listed too.
-      if (email) (c.node.defaultChild as cognito.CfnUserPoolClient).explicitAuthFlows = ['ALLOW_USER_AUTH', 'ALLOW_REFRESH_TOKEN_AUTH'];
+      // ALLOW_USER_AUTH only: with refresh-token rotation on, Cognito refuses ALLOW_REFRESH_TOKEN_AUTH (rotation refreshes
+      // through its own GetTokensFromRefreshToken path).
+      if (email) (c.node.defaultChild as cognito.CfnUserPoolClient).explicitAuthFlows = ['ALLOW_USER_AUTH'];
       // Managed login v2 shows an error page for a client with no branding style.
       // ponytail: minimal settings (dark scheme, page background, primary button); refine in the branding designer.
       const button = { defaults: { backgroundColor: COPPER, textColor: BONE }, hover: { backgroundColor: COPPER_HI, textColor: INK } };
