@@ -149,6 +149,15 @@ body {
 .sound-bar { transform-origin: bottom; animation: sound-bars 0.8s ease-in-out infinite alternate; }
 @keyframes sound-bars { to { transform: scaleY(0.35); } }
 
+/* Below 1024 px the article's sticky engagement bar fades in over the first 120 px of scroll, so on load it never
+   sits on top of the header's category links (a target-size failure, and a chip nobody could tap). */
+@supports (animation-timeline: scroll()) {
+  @media (width < 64rem) and (prefers-reduced-motion: no-preference) {
+    [data-engagement-bar] { animation: engagement-reveal linear both; animation-timeline: scroll(root); animation-range: 0 120px; }
+  }
+}
+@keyframes engagement-reveal { from { opacity: 0; visibility: hidden; } }
+
 /* Stage Mode: the whole page warms up, lights go down around the drum. */
 html[data-stage="on"] {
   --ink: #140A05;

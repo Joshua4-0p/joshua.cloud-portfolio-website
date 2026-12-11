@@ -15,6 +15,8 @@ const noShareApi = (page: Page) => page.addInitScript(() => { delete (Navigator.
 const hydrated = (page: Page) => page.waitForFunction(() =>
   Object.keys(document.querySelector('[data-share-toggle]') ?? {}).some((k) => k.startsWith('__reactProps')));
 const seriesBoxes = (page: Page) => page.locator('[data-series-box]');
+// Below 1024 px the engagement bar only shows once the page has scrolled 120 px.
+const revealBar = (page: Page) => page.evaluate(() => window.scrollBy(0, 200));
 const axe = async (page: Page) => {
   const r = await new AxeBuilder({ page }).analyze();
   return r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')
@@ -224,6 +226,11 @@ test('the engagement bar is a side rail at 1024 px and a bottom bar below, with 
 
   await page.setViewportSize({ width: 360, height: 780 });
   await page.goto(`/blog/${hello.slug}/`);
+  // On load it is hidden so it never covers the header's links; it fades in once the reader scrolls
+  // (always shown under reduced motion).
+  if (test.info().project.name !== 'reduced-motion') await expect(bar).toBeHidden();
+  await revealBar(page);
+  await expect(bar).toBeVisible();
   await expect(bar).toBeInViewport();
   const box = (await bar.boundingBox())!;
   expect(box.y + box.height).toBeGreaterThan(780 - 80); // pinned to the bottom while reading
@@ -242,6 +249,7 @@ test('the open share menu stays inside a 360 px screen with 4-digit counts', asy
   await page.setViewportSize({ width: 360, height: 780 });
   await page.goto(`/blog/${hello.slug}/`);
   await hydrated(page);
+  await revealBar(page);
   await expect(page.locator('[data-engagement-bar] [data-slot="like"]')).toContainText('9999');
   await page.locator('[data-share-toggle]').click();
   const menu = page.locator('[data-engagement-bar] ul');
@@ -261,6 +269,7 @@ for (const vp of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
     await hydrated(page);
     await page.waitForTimeout(1500); // let reveals run
     await seriesBoxes(page).first().locator('summary').click();
+    await revealBar(page);
     await page.locator('[data-share-toggle]').click();
     await expect(page.getByRole('button', { name: 'Copy link' })).toBeVisible();
     expect(await axe(page)).toEqual([]);
