@@ -65,6 +65,7 @@ describe('BlogStack', { timeout: 30_000 }, () => { // each new BlogStack bundles
     it('site client stays Google-only by default', () => {
       expect(byName(withFlag(), 'blog-site').SupportedIdentityProviders).toEqual(['Google']);
       expect(byName(withFlag('false'), 'blog-site').SupportedIdentityProviders).toEqual(['Google']);
+      for (const n of ['blog-site', 'blog-admin']) expect(byName(withFlag(), n).ExplicitAuthFlows).toBeUndefined();
     });
 
     it('admin client stays Google-only even with emailSignIn=true', () => {

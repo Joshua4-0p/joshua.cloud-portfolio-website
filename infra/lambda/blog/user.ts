@@ -40,8 +40,10 @@ const cleanText = (v: string, lines = false) =>
 const PER_MINUTE = 5, PER_DAY = 50; // comments per user (design §7)
 const parentSk = (sk: string) => sk.split('#').slice(0, -2).join('#'); // drop this comment's createdAt#id
 const rootSk = (sk: string) => sk.split('#').slice(0, 5).join('#'); // CMT#<rootCreatedAt>#<rootId>#<rootCreatedAt>#<rootId>
-/** Replies per thread (all levels), counted on the root, so a comments page holds at most 10 × 201 items. */
-const MAX_THREAD_REPLIES = 200;
+/** Replies per thread (all levels), counted on the root, so a comments page holds at most 10 × 51 items (well under the 6 MB Lambda response). */
+const MAX_THREAD_REPLIES = 50;
+/** At least one visible character (cleanText keeps ZWJ/ZWNJ, which alone would pass a non-empty check). */
+const visible = (v: string) => /[^\p{Cf}\p{Z}\p{Cc}]/u.test(v);
 const likeKey = (id: string, sub: string) => ({ pk: `ART#${id}`, sk: `LIKE#${sub}` });
 const reasons = (x: unknown) => isName(x, 'TransactionCanceledException')
   ? ((x as { CancellationReasons?: { Code?: string }[] }).CancellationReasons ?? []).map((r) => r?.Code) : [];
@@ -86,10 +88,11 @@ export function makeUserHandler({ ddb, cognito, sns, tableName: TableName, userP
     const a = Object.fromEntries((u.UserAttributes ?? []).map((x) => [x.Name, x.Value ?? '']));
     const item: Item = {
       ...userKey(c.sub), sub: c.sub,
-      name: cleanText(cleanText(a.name ?? '').slice(0, LIMITS.profileChars)) || 'Reader',
+      name: ((n) => (visible(n) ? n : 'Reader'))(cleanText(cleanText(a.name ?? '').slice(0, LIMITS.profileChars))),
       ...(/^https:\/\//.test(a.picture ?? '') ? { picture: a.picture } : {}),
       provider: /"providerName"\s*:\s*"Google"/i.test(a.identities ?? '') ? 'google' : 'email',
-      email: a.email ?? '', emailPublic: false, createdAt: new Date(now()).toISOString(),
+      // only a verified address is stored: an email-sign-in user could set an unverified one via UpdateUserAttributes
+      email: a.email_verified === 'true' ? (a.email ?? '') : '', emailPublic: false, createdAt: new Date(now()).toISOString(),
     };
     try {
       await ddb.send(new PutCommand({ TableName, Item: item, ConditionExpression: 'attribute_not_exists(pk)' }));
@@ -109,7 +112,7 @@ export function makeUserHandler({ ddb, cognito, sns, tableName: TableName, userP
       if (v === undefined) continue;
       if (typeof v !== 'string') return bad();
       const clean = cleanText(v);
-      if (clean.length > LIMITS.profileChars || (f === 'name' && !clean)) return bad();
+      if (clean.length > LIMITS.profileChars || (f === 'name' && !visible(clean))) return bad();
       if (clean) set[f] = clean; else remove.push(f);
     }
     if (body.emailPublic !== undefined) {
@@ -198,6 +201,7 @@ export function makeUserHandler({ ddb, cognito, sns, tableName: TableName, userP
    * same upgrade as the view route's read: a small `live` flag on the STATS/SLUG item.
    */
   async function setLike(c: Claims, id: string, on: boolean): Promise<Res> {
+    if (on && !(await getProfile(c.sub))) return err(403, 'forbidden'); // as a comment: GET /me creates the profile at sign-in
     const at = new Date(now()).toISOString();
     const write = on
       ? { Put: { TableName, ConditionExpression: 'attribute_not_exists(pk)', Item: {
@@ -219,7 +223,7 @@ export function makeUserHandler({ ddb, cognito, sns, tableName: TableName, userP
     const input = parseJson<Item>(e, MAX_BODY);
     if (!input || typeof input !== 'object' || Array.isArray(input) || typeof input.body !== 'string') return null;
     const text = cleanText(input.body, true);
-    return text && text.length <= LIMITS.commentChars ? { text, input } : null;
+    return visible(text) && text.length <= LIMITS.commentChars ? { text, input } : null;
   }
   /** A comment by id, through its CID# pointer (two reads, never a scan of the article's comments). */
   async function readComment(id: string, cid: string): Promise<Item | undefined> {
@@ -232,7 +236,7 @@ export function makeUserHandler({ ddb, cognito, sns, tableName: TableName, userP
    * down to this one, so a Query returns whole threads in tree order. A reply to a level-3 comment becomes its sibling
    * (same parent, level 3; the client adds "@Name "). One transaction: the article is live, the comment, its CID#
    * pointer, STATS `comments + 1`, and for a reply the parent's `replies + 1` (which also proves the parent still
-   * exists) and the root's `threadReplies + 1` (at most 200, else 409; one update when the parent is the root).
+   * exists) and the root's `threadReplies + 1` (at most 50, else 409; one update when the parent is the root).
    * Rate limits count only requests that passed validation; the day counter only once the minute check passed, so
    * refused bursts do not eat the daily allowance. The author alert goes out after the commit and never fails the
    * request.
@@ -243,7 +247,7 @@ export function makeUserHandler({ ddb, cognito, sns, tableName: TableName, userP
     if (!b || (pid !== undefined && (typeof pid !== 'string' || !ID_RE.test(pid)))) return bad();
     const [a, me, target] = await Promise.all([get(art(id)), getProfile(c.sub), pid ? readComment(id, pid) : undefined]);
     if (!isLive(a)) return err(404, 'not_found');
-    if (pid && !target) return bad(); // missing, or from another article (pointers live under the article)
+    if (pid && (!target || target.deleted)) return bad(); // missing, from another article, or a [deleted] placeholder
     if (!me) return err(403, 'forbidden'); // GET /me creates the profile at sign-in
     const t = now();
     if (!(await hit(ddb, TableName, 'cmt-min', c.sub, PER_MINUTE, 60, t))

@@ -50,7 +50,7 @@ export default function PrivacyPage() {
             <ul>
               <li>A record that you viewed the article expires automatically after 30 minutes, so reloading the page does not count twice.</li>
               <li>A record that you have read the article is kept, so each reader is counted once.</li>
-              <li>To stop scripts from inflating the counts, views are also counted per network (IP) address for 10 minutes, again as a salted SHA-256 hash, never the address itself.</li>
+              <li>To stop scripts from inflating the counts, views are also also counted per network (IP) address in short time windows, again as a salted SHA-256 hash, never the address itself. These counters expire on their own shortly after each window ends.</li>
             </ul>
             <p>Clearing this site&apos;s data in your browser gives you a new id.</p>
 

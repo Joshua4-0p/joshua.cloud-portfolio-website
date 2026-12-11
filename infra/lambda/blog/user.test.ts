@@ -109,7 +109,7 @@ beforeEach(() => {
   cip.on(AdminGetUserCommand).resolves({
     Username: `Google_${ME}`,
     UserAttributes: [
-      { Name: 'sub', Value: ME }, { Name: 'name', Value: 'Ada Lovelace' }, { Name: 'email', Value: 'ada@example.com' },
+      { Name: 'sub', Value: ME }, { Name: 'name', Value: 'Ada Lovelace' }, { Name: 'email', Value: 'ada@example.com' }, { Name: 'email_verified', Value: 'true' },
       { Name: 'picture', Value: 'https://lh3.googleusercontent.com/a/x' }, { Name: 'identities', Value: '[{"providerName":"Google"}]' },
     ],
   });
@@ -136,10 +136,21 @@ describe('GET /me', () => {
   });
 
   it('an email-code user gets provider email; a non-https picture is dropped', async () => {
-    cip.on(AdminGetUserCommand).resolves({ UserAttributes: [{ Name: 'name', Value: 'Bo' }, { Name: 'email', Value: 'bo@example.com' }, { Name: 'picture', Value: 'javascript:alert(1)' }] });
+    cip.on(AdminGetUserCommand).resolves({ UserAttributes: [{ Name: 'name', Value: 'Bo' }, { Name: 'email', Value: 'bo@example.com' }, { Name: 'email_verified', Value: 'true' }, { Name: 'picture', Value: 'javascript:alert(1)' }] });
     const r = await call('GET /me');
     expect(r.body.picture).toBeUndefined();
     expect(table.get(`USER#${ME}|PROFILE`)!.provider).toBe('email');
+  });
+
+  it('an unverified Cognito email is never stored: GET /me shows none', async () => {
+    cip.on(AdminGetUserCommand).resolves({ UserAttributes: [{ Name: 'name', Value: 'Bo' }, { Name: 'email', Value: 'x@example.com' }, { Name: 'email_verified', Value: 'false' }] });
+    expect((await call('GET /me')).body.email).toBe('');
+    expect(table.get(`USER#${ME}|PROFILE`)!.email).toBe('');
+  });
+
+  it('a name made only of ZWJ/ZWNJ falls back to Reader', async () => {
+    cip.on(AdminGetUserCommand).resolves({ UserAttributes: [{ Name: 'name', Value: '\u200D\u200C' }] });
+    expect((await call('GET /me')).body.name).toBe('Reader');
   });
 
   it('no token, or a token of a deleted Cognito user, is 401 and creates nothing', async () => {
@@ -175,7 +186,7 @@ describe('PUT /me', () => {
     expect(table.get(`USER#${ME}|PROFILE`)).toMatchObject({ name: 'می\u200Cخواهم', headline: '\u{1F469}\u200D\u{1F4BB}' });
     await call('PUT /me', { city: '   ' });
     expect(table.get(`USER#${ME}|PROFILE`)!.city).toBeUndefined();
-    for (const b of [{ name: ' ' }, { name: 5 }, { emailPublic: 'yes' }, [], 'nope']) expect((await call('PUT /me', b)).status).toBe(400);
+    for (const b of [{ name: ' ' }, { name: '\u200D\u200C' }, { name: 5 }, { emailPublic: 'yes' }, [], 'nope']) expect((await call('PUT /me', b)).status).toBe(400);
   });
 
   it('invisible format characters are stripped (U+200B, U+2060, U+FEFF, U+061C, tags); a name of only those is refused', async () => {
@@ -264,6 +275,13 @@ describe('likes', () => {
     expect(tx).toHaveLength(3);
     expect(tx[0].ConditionCheck).toMatchObject({ Key: { pk: `ART#${ART}`, sk: 'META' }, ExpressionAttributeValues: { ':pub': 'published' } });
     expect(tx[1].Put!.ConditionExpression).toBe('attribute_not_exists(pk)');
+  });
+
+  it('a like needs a profile (403, nothing written); unlike does not', async () => {
+    table.delete(`USER#${ME}|PROFILE`);
+    expect(await call('PUT /blog/articles/{id}/like', undefined, ME, at)).toEqual({ status: 403, body: { error: 'forbidden' } });
+    expect(table.has(`ART#${ART}|LIKE#${ME}`)).toBe(false);
+    expect((await call('DELETE /blog/articles/{id}/like', undefined, ME, at)).status).toBe(200);
   });
 
   it('unlike when not liked is a no-op', async () => {
@@ -377,7 +395,7 @@ describe('comments', () => {
   it('the body: control and format characters stripped, newlines kept, trimmed, 1–2,000 chars, ≤ 8 KB', async () => {
     const r = await post({ body: '  line one\r\n‮line​ two\u0007\n\n\tcode  ' });
     expect(r.body.body).toBe('line one\nline two\n\n\tcode');
-    for (const b of [{ body: '' }, { body: ' \n​ ' }, { body: 'x'.repeat(2001) }, { body: 5 }, {}, [], 'nope',
+    for (const b of [{ body: '' }, { body: ' \n​ ' }, { body: '\u200D\u200C' }, { body: 'x'.repeat(2001) }, { body: 5 }, {}, [], 'nope',
       { body: 'x', parentId: 'ART#x' }, { body: 'x', pad: 'y'.repeat(9000) }]) {
       expect((await post(b)).status, JSON.stringify(b).slice(0, 40)).toBe(400);
     }
@@ -422,6 +440,15 @@ describe('comments', () => {
     expect((await post({ body: 'reply', parentId: '01JZZZZZZZZZZZZZZZZZZZZZZZ' })).status).toBe(400);
     expect(stored()).toHaveLength(before);
     expect(count()).toBe(0);
+  });
+
+  it('a reply to a [deleted] placeholder → 400, nothing written', async () => {
+    const root = await add('root');
+    await add('kid', root.id, OTHER);
+    expect(await del(root.id)).toEqual({ status: 200, body: { deleted: true } });
+    const before = stored().length;
+    expect((await post({ body: 'reply', parentId: root.id })).status).toBe(400);
+    expect(stored()).toHaveLength(before);
   });
 
   it('a comment on an article that is not live → 404; a caller with no profile yet → 403', async () => {
@@ -505,12 +532,12 @@ describe('comments', () => {
     expect(table.get(`RL#cmt-day#${ME}|${Math.floor(T0 / 86_400_000) * 86_400}`)!.n).toBe(5);
   });
 
-  it('a thread holds at most 200 replies (all levels): the 201st → 409 conflict, no write', async () => {
+  it('a thread holds at most 50 replies (all levels): the 51st → 409 conflict, no write', async () => {
     const root = await add('root');
     const two = await add('two', root.id, OTHER);
     const three = await add('three', two.id);
     expect(byId(root.id)!.threadReplies).toBe(2);
-    byId(root.id)!.threadReplies = 200;
+    byId(root.id)!.threadReplies = 50;
     const before = stored().length;
     for (const parentId of [root.id, two.id, three.id]) {
       expect(await post({ body: 'one too many', parentId }, OTHER)).toEqual({ status: 409, body: { error: 'conflict' } });

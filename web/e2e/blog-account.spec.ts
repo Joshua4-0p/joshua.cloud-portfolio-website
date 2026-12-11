@@ -165,6 +165,17 @@ test('nav: Sign in when signed out, the avatar when signed in, in the same slot'
   await ctx.close();
 });
 
+test('Sign in: a sign-in chunk that cannot load shows a message instead of failing silently', async ({ page }) => {
+  const rejections: string[] = [];
+  page.on('pageerror', (e) => rejections.push(e.message));
+  await page.goto('/blog/');
+  await page.waitForLoadState('networkidle');
+  await page.route(/\/_next\/static\/.*\.js/, (r) => r.abort()); // as offline, or the chunk gone after a deploy
+  await navSignIn(page).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Sign-in could not start' })).toBeVisible();
+  expect(rejections).toEqual([]);
+});
+
 test('R7-5: the sign-in library is not in the JS of /, /blog/ or an article', async ({ page }) => {
   const scripts: Promise<string>[] = [];
   page.on('response', (r) => { if (r.request().resourceType() === 'script') scripts.push(r.text().catch(() => '')); });

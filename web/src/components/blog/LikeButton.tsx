@@ -56,7 +56,9 @@ export default function LikeButton({ articleId, slug, likes }: { articleId: stri
     if (r.ok) return settle(r.data);
     setMine(before);
     if (r.status === 401) return startSignIn(); // the stored session could not be refreshed
-    setError(r.status === 404 ? 'This article is no longer available' : 'Your like was not saved. Try again.');
+    setError(r.status === 404 ? 'This article is no longer available'
+      : r.status === 403 ? 'Open your account page once to finish setting up your profile, then try again.'
+        : 'Your like was not saved. Try again.');
   }
 
   return (
