@@ -21,6 +21,20 @@ const SLUG_RE = /^[a-z0-9-]{1,90}$/; // slugify caps at 80, lockSlug may add "-5
 const ID_RE = /^[A-Za-z0-9-]{1,40}$/; // ULIDs; fixtures use other strings
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VIEW_TTL_S = 1800;
+const LIKERS_PAGE = 50;
+
+/** A likers cursor back to its key, or undefined unless it is exactly { pk: ART#<id>, sk: LIKE#<uuid> }. */
+function readCursor(raw: string, id: string): Item | undefined {
+  if (!raw || raw.length > 200 || !/^[A-Za-z0-9_-]+$/.test(raw)) return undefined;
+  try {
+    const k = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
+    const ok = k && typeof k === 'object' && !Array.isArray(k) && Object.keys(k).length === 2 && k.pk === `ART#${id}`
+      && typeof k.sk === 'string' && k.sk.startsWith('LIKE#') && UUID_RE.test(k.sk.slice(5));
+    return ok ? { pk: k.pk, sk: k.sk } : undefined;
+  } catch {
+    return undefined;
+  }
+}
 const err = (status: number, error: string) => json(status, { error });
 const notFound = () => err(404, 'not_found');
 const isLive = (i: Item | undefined): i is Item => i?.status === 'published' && !!i.published && !!i.slug;
@@ -177,12 +191,38 @@ export function makePublicHandler({ ddb, tableName: TableName, getSalt, now = Da
     return p ? json(200, toPublicProfile(p)) : notFound();
   }
 
+  /**
+   * People who liked a live article, 50 per page, as profile cards (R7-7); a liker whose profile is gone is omitted.
+   * The cursor is the base64url LastEvaluatedKey, checked to be a LIKE# key of this article before use.
+   */
+  async function likers(e: APIGatewayProxyEventV2): Promise<Res> {
+    const id = e.pathParameters?.id ?? '';
+    if (!ID_RE.test(id)) return err(400, 'invalid');
+    const raw = e.queryStringParameters?.cursor;
+    let ExclusiveStartKey: Item | undefined;
+    if (raw !== undefined) {
+      ExclusiveStartKey = readCursor(raw, id);
+      if (!ExclusiveStartKey) return err(400, 'invalid');
+    }
+    if (!isLive(await get(art(id)))) return notFound();
+    const r = await ddb.send(new QueryCommand({
+      TableName, KeyConditionExpression: 'pk = :pk AND begins_with(sk, :sk)',
+      ExpressionAttributeValues: { ':pk': `ART#${id}`, ':sk': 'LIKE#' }, Limit: LIKERS_PAGE, ExclusiveStartKey,
+    }));
+    const subs = (r.Items ?? []).map((l) => String(l.sk).slice(5));
+    const found = new Map((await batchGet(subs.map(userKey))).map((p) => [p.sub as string, p]));
+    const items = subs.flatMap((s) => (found.has(s) ? [toPublicProfile(found.get(s)!)] : []));
+    const last = r.LastEvaluatedKey;
+    return json(200, { items, ...(last ? { cursor: Buffer.from(JSON.stringify({ pk: last.pk, sk: last.sk })).toString('base64url') } : {}) });
+  }
+
   const routes: Record<string, (e: APIGatewayProxyEventV2) => Promise<Res>> = {
     'GET /blog/export': exportAll,
     'GET /blog/articles/{slug}/stats': articleStats,
     'GET /blog/stats': statsBatch,
     'POST /blog/articles/{id}/view': view,
     'GET /users/{sub}': userProfile,
+    'GET /blog/articles/{id}/likes': likers,
   };
 
   return async (e: APIGatewayProxyEventV2): Promise<Res> => {

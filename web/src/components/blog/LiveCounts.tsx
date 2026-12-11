@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { blogApi } from '@/lib/blog/api';
-import { articleStats, cardStats } from '@/lib/blog/stats';
+import { articleStats, cardStats, subscribeStats } from '@/lib/blog/stats';
 import { visitorId } from '@/lib/blog/visitor';
 import type { Stats } from '@/lib/blog/types';
 
@@ -18,9 +18,11 @@ export default function LiveCounts({ articleId, slug, mode }: { articleId: strin
 
   useEffect(() => {
     let live = true;
-    const load = mode === 'article' && slug ? articleStats(slug).then((r) => (r.ok ? r.data : null)) : cardStats(articleId);
-    load.then((s) => { if (live && s) setStats(s); });
-    return () => { live = false; };
+    const read = () => (mode === 'article' && slug ? articleStats(slug).then((r) => (r.ok ? r.data : null)) : cardStats(articleId))
+      .then((s) => { if (live && s) setStats(s); });
+    read();
+    const off = mode === 'article' ? subscribeStats(read) : undefined; // a like or comment on this page (R7-9)
+    return () => { live = false; off?.(); };
   }, [articleId, slug, mode]);
 
   useEffect(() => {

@@ -23,6 +23,26 @@ export function articleStats(slug: string): Promise<ApiResult<Stats>> {
   return p;
 }
 
+const listeners = new Set<() => void>();
+/** Called after updateArticleStats changes a remembered answer; subscribers re-read articleStats(slug). */
+export function subscribeStats(cb: () => void): () => void {
+  listeners.add(cb);
+  return () => { listeners.delete(cb); };
+}
+
+/**
+ * A like/unlike or comment add/delete (ruling R7-9): patches the remembered articleStats(slug) answer with the
+ * server's new counts and notifies subscribers, so every count on the page agrees without a refetch. A slug never
+ * read, or whose read failed, is left alone.
+ */
+export async function updateArticleStats(slug: string, patch: Partial<Stats>): Promise<void> {
+  const p = bySlug.get(slug);
+  if (!p) return;
+  const next = p.then((r): ApiResult<Stats> => (r.ok ? { ...r, data: { ...r.data, ...patch } } : r));
+  bySlug.set(slug, next);
+  if ((await next).ok) listeners.forEach((l) => l());
+}
+
 const CHUNK = 50; // the API caps GET /blog/stats at 50 ids
 const byId = new Map<string, Promise<Stats | null>>();
 const queue: { id: string; done: (s: Stats | null) => void }[] = [];

@@ -17,9 +17,9 @@ const k = (i: Item) => `${i.pk}|${i.sk}`;
 const put = (i: Item) => table.set(k(i), i);
 const ME = 'u-1', OTHER = 'u-2';
 
-const call = async (routeKey: string, body?: unknown, sub: string | null = ME) => {
+const call = async (routeKey: string, body?: unknown, sub: string | null = ME, pathParameters?: Record<string, string>) => {
   const r: any = await handler({
-    routeKey, headers: {}, isBase64Encoded: false, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
+    routeKey, pathParameters, headers: {}, isBase64Encoded: false, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
     requestContext: sub ? { authorizer: { jwt: { claims: { sub, username: `Google_${sub}` } } } } : {},
   } as any);
   return { status: r.statusCode as number, body: r.body ? JSON.parse(r.body) : undefined };
@@ -52,14 +52,22 @@ beforeEach(() => {
   ddbMock.on(QueryCommand).callsFake((i) => ({
     Items: [...table.values()].filter((x) => x.gsi1pk === i.ExpressionAttributeValues[':pk'] && String(x.gsi1sk).startsWith(i.ExpressionAttributeValues[':sk'])),
   }));
+  // Honours each item's condition (ConditionCheck = the article is live, Put = attribute_not_exists, Delete =
+  // attribute_exists) and cancels with per-item reasons, as DynamoDB does; Update ADDs :d to likes.
   ddbMock.on(TransactWriteCommand).callsFake((i) => {
     const items = i.TransactItems as Item[];
-    if (items.some((t) => t.Delete && !table.has(k(t.Delete.Key)))) {
-      throw Object.assign(new Error('cancel'), {
-        name: 'TransactionCanceledException', CancellationReasons: items.map((t) => ({ Code: t.Delete ? 'ConditionalCheckFailed' : 'None' })),
-      });
+    const holds = (t: Item) => {
+      if (t.ConditionCheck) { const a = table.get(k(t.ConditionCheck.Key)); return a?.status === 'published' && !!a.published && !!a.slug; }
+      if (t.Put) return !table.has(k(t.Put.Item));
+      if (t.Delete) return table.has(k(t.Delete.Key));
+      return true;
+    };
+    const codes = items.map((t) => (holds(t) ? 'None' : 'ConditionalCheckFailed'));
+    if (codes.includes('ConditionalCheckFailed')) {
+      throw Object.assign(new Error('cancel'), { name: 'TransactionCanceledException', CancellationReasons: codes.map((Code) => ({ Code })) });
     }
     for (const t of items) {
+      if (t.Put) put(t.Put.Item);
       if (t.Delete) table.delete(k(t.Delete.Key));
       if (t.Update) {
         const cur = table.get(k(t.Update.Key)) ?? { ...t.Update.Key };
@@ -130,9 +138,12 @@ describe('PUT /me', () => {
     expect(ddbMock.commandCalls(UpdateCommand)).toHaveLength(1);
   });
 
-  it('strips control and format characters, clears empty optional fields, refuses an empty name and wrong types', async () => {
-    await call('PUT /me', { city: 'Buea', country: 'Came\u0000roon\n', headline: '\u202Eevil\u202C x' });
-    expect(table.get(`USER#${ME}|PROFILE`)).toMatchObject({ city: 'Buea', country: 'Cameroon', headline: 'evil x' });
+  it('strips control and bidi characters, clears empty optional fields, refuses an empty name and wrong types', async () => {
+    await call('PUT /me', { city: 'Buea', country: 'Came\u0000roon\n', headline: '\u202Eevil\u202C x', role: '\u2066a\u2069\u200F' });
+    expect(table.get(`USER#${ME}|PROFILE`)).toMatchObject({ city: 'Buea', country: 'Cameroon', headline: 'evil x', role: 'a' });
+    // ZWJ/ZWNJ stay: Persian/Indic names and emoji sequences need them
+    await call('PUT /me', { name: 'می\u200Cخواهم', headline: '\u{1F469}\u200D\u{1F4BB}' });
+    expect(table.get(`USER#${ME}|PROFILE`)).toMatchObject({ name: 'می\u200Cخواهم', headline: '\u{1F469}\u200D\u{1F4BB}' });
     await call('PUT /me', { city: '   ' });
     expect(table.get(`USER#${ME}|PROFILE`)!.city).toBeUndefined();
     for (const b of [{ name: ' ' }, { name: 5 }, { emailPublic: 'yes' }, [], 'nope']) expect((await call('PUT /me', b)).status).toBe(400);
@@ -194,5 +205,74 @@ describe('DELETE /me', () => {
     put(profile(ME));
     cip.on(AdminDeleteUserCommand).callsFake(() => { expect(table.has(`USER#${ME}|PROFILE`)).toBe(false); return {}; });
     expect((await call('DELETE /me')).status).toBe(204);
+  });
+});
+
+describe('likes', () => {
+  const ART = 'a1';
+  const at = { id: ART };
+  const live = (over: Item = {}) => ({ pk: `ART#${ART}`, sk: 'META', id: ART, slug: 'a-one', status: 'published', published: { title: 'A' }, ...over });
+  beforeEach(() => { put(live()); put(profile(ME)); });
+
+  it('liking twice keeps likes at 1', async () => {
+    const first = await call('PUT /blog/articles/{id}/like', undefined, ME, at);
+    expect(first).toEqual({ status: 200, body: { liked: true, likes: 1 } });
+    const again = await call('PUT /blog/articles/{id}/like', undefined, ME, at);
+    expect(again).toEqual({ status: 200, body: { liked: true, likes: 1 } });
+    expect(table.get(`ART#${ART}|STATS`)!.likes).toBe(1);
+    // R7-8 schema, the one DELETE /me cleans up
+    expect(table.get(`ART#${ART}|LIKE#${ME}`)).toEqual({
+      pk: `ART#${ART}`, sk: `LIKE#${ME}`, gsi1pk: `USER#${ME}`, gsi1sk: 'LIKE#2026-12-11T10:00:00.000Z', sub: ME, articleId: ART, createdAt: '2026-12-11T10:00:00.000Z',
+    });
+    // the article's liveness, the like and its count in one transaction
+    const tx = ddbMock.commandCalls(TransactWriteCommand)[0].args[0].input.TransactItems!;
+    expect(tx).toHaveLength(3);
+    expect(tx[0].ConditionCheck).toMatchObject({ Key: { pk: `ART#${ART}`, sk: 'META' }, ExpressionAttributeValues: { ':pub': 'published' } });
+    expect(tx[1].Put!.ConditionExpression).toBe('attribute_not_exists(pk)');
+  });
+
+  it('unlike when not liked is a no-op', async () => {
+    put({ pk: `ART#${ART}`, sk: 'STATS', likes: 4 });
+    expect(await call('DELETE /blog/articles/{id}/like', undefined, ME, at)).toEqual({ status: 200, body: { liked: false, likes: 4 } });
+    expect(table.get(`ART#${ART}|STATS`)!.likes).toBe(4);
+    await call('PUT /blog/articles/{id}/like', undefined, ME, at);
+    expect(await call('DELETE /blog/articles/{id}/like', undefined, ME, at)).toEqual({ status: 200, body: { liked: false, likes: 4 } });
+    expect(table.has(`ART#${ART}|LIKE#${ME}`)).toBe(false);
+  });
+
+  it('like on an unpublished article → 404', async () => {
+    put(live({ status: 'unlisted' }));
+    expect((await call('PUT /blog/articles/{id}/like', undefined, ME, at)).status).toBe(404);
+    expect((await call('DELETE /blog/articles/{id}/like', undefined, ME, at)).status).toBe(404);
+    expect((await call('PUT /blog/articles/{id}/like', undefined, ME, { id: 'nope' })).status).toBe(404);
+    expect(table.has(`ART#${ART}|LIKE#${ME}`)).toBe(false);
+    expect(table.has(`ART#${ART}|STATS`)).toBe(false);
+  });
+
+  it('GET …/like says whether I liked it, with the count', async () => {
+    put({ pk: `ART#${ART}`, sk: 'STATS', likes: 2 });
+    expect((await call('GET /blog/articles/{id}/like', undefined, ME, at)).body).toEqual({ liked: false, likes: 2 });
+    await call('PUT /blog/articles/{id}/like', undefined, ME, at);
+    expect((await call('GET /blog/articles/{id}/like', undefined, ME, at)).body).toEqual({ liked: true, likes: 3 });
+    expect((await call('GET /blog/articles/{id}/like', undefined, OTHER, at)).body).toEqual({ liked: false, likes: 3 });
+  });
+
+  it('any other cancellation (a conflict with a view count) is a 500, not a silent success', async () => {
+    ddbMock.on(TransactWriteCommand).rejects(Object.assign(new Error('cancel'), {
+      name: 'TransactionCanceledException', CancellationReasons: [{ Code: 'None' }, { Code: 'None' }, { Code: 'TransactionConflict' }],
+    }));
+    expect((await call('PUT /blog/articles/{id}/like', undefined, ME, at)).status).toBe(500);
+  });
+
+  it('a malformed id is 400; no token is 401', async () => {
+    expect((await call('PUT /blog/articles/{id}/like', undefined, ME, { id: 'ART#x' })).status).toBe(400);
+    expect((await call('PUT /blog/articles/{id}/like', undefined, null, at)).status).toBe(401);
+  });
+
+  it('DELETE /me removes a like made here and gives the count back', async () => {
+    await call('PUT /blog/articles/{id}/like', undefined, ME, at);
+    expect((await call('DELETE /me')).status).toBe(204);
+    expect(table.has(`ART#${ART}|LIKE#${ME}`)).toBe(false);
+    expect(table.get(`ART#${ART}|STATS`)!.likes).toBe(0);
   });
 });

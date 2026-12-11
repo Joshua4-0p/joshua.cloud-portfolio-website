@@ -1,29 +1,9 @@
-import type { Page, Route } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect } from './fixtures';
-import { jwt } from './admin-helpers';
-
-// Portfolio accounts (Task 26). Fake hosts from scripts/build-e2e.mjs: Cognito at auth.example.com, client
-// e2e-site-client, the blog API at blog.example.execute-api…; all mocked here, nothing real is reached.
-const API = /blog\.example\.execute-api\.us-east-1\.amazonaws\.com/;
-const AUTH = /^https:\/\/auth\.example\.com\//;
-const ISSUER = 'https://cognito-idp.us-east-1.amazonaws.com/us-east-1_PDZIZtYgE';
-const KEY = `oidc.user:${ISSUER}:e2e-site-client`;
-const SUB = '0b5f7c2e-1111-4a2b-9c3d-123456789abc';
-const ARTICLE = '/blog/hello-cloud/';
+import { API, ARTICLE, KEY, SUB, cognito, seedSession } from './account-helpers';
 
 const me = (over: Record<string, unknown> = {}) => ({ sub: SUB, name: 'Ada Lovelace', email: 'ada@example.com', emailPublic: false, ...over });
-
-/** The session oidc-client-ts would have stored after a sign-in. */
-async function seedSession(page: Page, profile: Record<string, unknown> = { sub: SUB, name: 'Ada Lovelace' }) {
-  const exp = Math.floor(Date.now() / 1000) + 3600;
-  const user = {
-    id_token: jwt(profile), access_token: jwt({ sub: SUB, username: `Google_${SUB}`, exp }), refresh_token: 'r',
-    token_type: 'Bearer', scope: 'openid email profile', expires_at: exp, profile,
-  };
-  // once per tab, so signing out really signs out
-  await page.addInitScript(([k, v]) => { if (!sessionStorage.getItem('seeded')) { localStorage.setItem(k, v); sessionStorage.setItem('seeded', '1'); } }, [KEY, JSON.stringify(user)]);
-}
 
 /** An in-memory /me and /users/{sub}. */
 async function api(page: Page, first: Record<string, unknown> = me()) {
@@ -48,34 +28,6 @@ async function api(page: Page, first: Record<string, unknown> = me()) {
     return ok({ error: 'not_found' }, 404);
   });
   return db;
-}
-
-/**
- * Cognito's managed login: /oauth2/authorize answers each sign-in with `next()` (code or error) by redirecting back to
- * the callback; /oauth2/token returns tokens for the code; /logout lands on the home page.
- */
-async function cognito(page: Page, next: () => Record<string, string> = () => ({ code: 'c1' })) {
-  const seen = { authorize: 0, logout: 0 };
-  await page.route(AUTH, async (route: Route) => {
-    const u = new URL(route.request().url());
-    const cors = { 'access-control-allow-origin': '*' };
-    if (u.pathname === '/oauth2/authorize') {
-      seen.authorize++;
-      const back = new URLSearchParams({ ...next(), state: u.searchParams.get('state')! });
-      return route.fulfill({ status: 302, headers: { location: `${u.searchParams.get('redirect_uri')}?${back}` } });
-    }
-    if (u.pathname === '/oauth2/token') {
-      const exp = Math.floor(Date.now() / 1000) + 3600;
-      return route.fulfill({ headers: cors, json: {
-        id_token: jwt({ sub: SUB, name: 'Ada Lovelace', email: 'ada@example.com', iss: ISSUER, aud: 'e2e-site-client', exp }),
-        access_token: jwt({ sub: SUB, username: `Google_${SUB}`, exp }), refresh_token: 'r', token_type: 'Bearer', expires_in: 3600,
-      } });
-    }
-    if (u.pathname === '/oauth2/revoke') return route.fulfill({ status: 200, headers: cors, body: '' });
-    if (u.pathname === '/logout') { seen.logout++; return route.fulfill({ status: 302, headers: { location: u.searchParams.get('logout_uri')! } }); }
-    return route.fulfill({ status: 404 });
-  });
-  return seen;
 }
 
 const navSignIn = (page: Page) => page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'SIGN IN' });

@@ -40,8 +40,13 @@ beforeEach(() => {
   }));
   ddbMock.on(QueryCommand).callsFake((i) => {
     if (i.IndexName === 'GSI1') return { Items: i.ExpressionAttributeValues[':k'] === 'STATUS#published' ? gsiPublished : [] };
-    const prefix = i.ExpressionAttributeValues[':sk'] ?? '';
-    return { Items: [...table.values()].filter((x) => x.pk === 'TAXO' && x.sk.startsWith(prefix)) };
+    // pk = :pk [AND begins_with(sk, :sk)], in sk order, honouring Limit/ExclusiveStartKey like DynamoDB does
+    const pk = i.ExpressionAttributeValues[':pk'], prefix = i.ExpressionAttributeValues[':sk'] ?? '';
+    const all = [...table.values()].filter((x) => x.pk === pk && x.sk.startsWith(prefix) && (!i.ExclusiveStartKey || x.sk > i.ExclusiveStartKey.sk))
+      .sort((a, b) => (a.sk < b.sk ? -1 : 1));
+    const Items = i.Limit ? all.slice(0, i.Limit) : all;
+    const last = Items[Items.length - 1];
+    return { Items, ...(i.Limit && Items.length === i.Limit ? { LastEvaluatedKey: { pk: last.pk, sk: last.sk } } : {}) };
   });
   // Conditional put: honours attribute_not_exists(pk) [OR #ttl < :now]; UpdateItem ADDs counters on STATS.
   ddbMock.on(PutCommand).callsFake((i) => {
@@ -279,5 +284,52 @@ describe('GET /users/{sub}', () => {
   it('a malformed sub is 400 and a missing profile is 404', async () => {
     expect((await call('GET /users/{sub}', { sub: 'USER#x' })).status).toBe(400);
     expect((await call('GET /users/{sub}', { sub: SUB })).status).toBe(404);
+  });
+});
+
+describe('GET /blog/articles/{id}/likes', () => {
+  const sub = (n: number) => `0b5f7c2e-1111-4a2b-9c3d-${String(n).padStart(12, '0')}`;
+  const like = (n: number) => ({ pk: 'ART#live', sk: `LIKE#${sub(n)}`, gsi1pk: `USER#${sub(n)}`, gsi1sk: 'LIKE#2026', sub: sub(n), articleId: 'live' });
+  const person = (n: number, over: Item = {}) => ({
+    pk: `USER#${sub(n)}`, sk: 'PROFILE', sub: sub(n), name: `P${n}`, city: 'Buea', provider: 'google', email: `p${n}@example.com`, emailPublic: false, ...over,
+  });
+  const likes = (cursor?: string, id = 'live') => call('GET /blog/articles/{id}/likes', { id }, cursor === undefined ? {} : { queryStringParameters: { cursor } });
+
+  it('lists the likers as public profiles; a liker whose profile is gone is omitted', async () => {
+    put(article('live'));
+    put(like(1)); put(like(2)); put(like(3));
+    put(person(1, { headline: 'Builder', emailPublic: true })); put(person(3));
+    const r = await likes();
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ items: [{ sub: sub(1), name: 'P1', headline: 'Builder', email: 'p1@example.com' }, { sub: sub(3), name: 'P3' }] });
+  });
+
+  it('pages 50 at a time with an opaque cursor', async () => {
+    put(article('live'));
+    for (let n = 1; n <= 60; n++) { put(like(n)); put(person(n)); }
+    const one = await likes();
+    expect(one.body.items).toHaveLength(50);
+    expect(typeof one.body.cursor).toBe('string');
+    expect(one.body.cursor).toMatch(/^[A-Za-z0-9_-]+$/);
+    const two = await likes(one.body.cursor);
+    expect(two.body.items.map((p: Item) => p.name)).toEqual(Array.from({ length: 10 }, (_, i) => `P${51 + i}`));
+    expect(two.body.cursor).toBeUndefined();
+  });
+
+  it('a garbage cursor, or one from another article, is 400', async () => {
+    put(article('live'));
+    const enc = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
+    for (const c of ['', '!!!', 'bm90IGpzb24', enc(null), enc([1]), enc({ pk: 'ART#other', sk: `LIKE#${sub(1)}` }),
+      enc({ pk: 'ART#live', sk: 'META' }), enc({ pk: 'ART#live', sk: `LIKE#${sub(1)}`, extra: 1 }), 'x'.repeat(400)]) {
+      expect((await likes(c)).status, c).toBe(400);
+    }
+    expect((await likes(enc({ pk: 'ART#live', sk: `LIKE#${sub(1)}` }))).status).toBe(200);
+  });
+
+  it('an article that is not live is 404; a malformed id is 400', async () => {
+    put(article('gone', { status: 'unlisted' })); put({ ...like(1), pk: 'ART#gone' }); put(person(1));
+    expect((await likes(undefined, 'gone')).status).toBe(404);
+    expect((await likes(undefined, 'missing')).status).toBe(404);
+    expect((await likes(undefined, 'a b')).status).toBe(400);
   });
 });

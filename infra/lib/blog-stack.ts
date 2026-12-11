@@ -191,6 +191,7 @@ export class BlogStack extends cdk.Stack {
       { method: apigw.HttpMethod.GET, path: '/blog/stats', auth: 'none' },
       { method: apigw.HttpMethod.POST, path: '/blog/articles/{id}/view', auth: 'none' },
       { method: apigw.HttpMethod.GET, path: '/users/{sub}', auth: 'none' },
+      { method: apigw.HttpMethod.GET, path: '/blog/articles/{id}/likes', auth: 'none' },
     ]);
     const siteStage = this.api.defaultStage!.node.defaultChild as apigw.CfnStage;
     siteStage.routeSettings = {
@@ -199,7 +200,7 @@ export class BlogStack extends cdk.Stack {
     };
     for (const r of publicRoutes) siteStage.node.addDependency(r);
 
-    // blog-user: the caller's profile (/me). Reads the table; writes only USER#/ART#/RL# items (ruling R7-11; a
+    // blog-user: the caller's profile (/me) and likes. Reads the table; writes only USER#/ART#/RL# items (ruling R7-11; a
     // TransactWriteItems is authorised per item action). Reads and deletes the caller's Cognito user (ruling R7-2).
     const userFn = this.fn('BlogUser', 'lambda/blog/user.ts', { TABLE_NAME: this.table.tableName, USER_POOL_ID: userPoolId });
     this.table.grantReadData(userFn);
@@ -210,7 +211,8 @@ export class BlogStack extends cdk.Stack {
     userFn.addToRolePolicy(new iam.PolicyStatement({
       actions: ['cognito-idp:AdminGetUser', 'cognito-idp:AdminDeleteUser'], resources: [this.userPool.userPoolArn],
     }));
-    this.addRoutes(userFn, (['GET', 'PUT', 'DELETE'] as const).map((m) => ({ method: apigw.HttpMethod[m], path: '/me', auth: 'user' as const })));
+    this.addRoutes(userFn, (['GET', 'PUT', 'DELETE'] as const).flatMap((m) => ['/me', '/blog/articles/{id}/like']
+      .map((path) => ({ method: apigw.HttpMethod[m], path, auth: 'user' as const }))));
 
     // Pre-sign-up trigger (account linking, ruling R7-1). CDK cannot attach a trigger to an imported pool: the controller
     // sets the pool's LambdaConfig.PreSignUp to PreSignUpFnArn (describe -> merge -> update-user-pool) after the deploy.

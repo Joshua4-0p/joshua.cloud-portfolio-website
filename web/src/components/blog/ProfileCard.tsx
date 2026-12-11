@@ -21,7 +21,11 @@ export default function ProfileCard({ sub, profile, children }: { sub: string; p
   const [p, setP] = useState<PublicProfile | 'error' | undefined>(profile);
   const button = useRef<HTMLButtonElement>(null);
   const wrap = useRef<HTMLSpanElement>(null);
+  const card = useRef<HTMLSpanElement>(null);
   const id = useId();
+
+  // Inside a scrolling list (the likers panel) a card near the bottom would open out of sight.
+  useEffect(() => { if (open) card.current?.scrollIntoView({ block: 'nearest' }); }, [open, p]);
 
   useEffect(() => {
     if (!open) return;
@@ -48,7 +52,7 @@ export default function ProfileCard({ sub, profile, children }: { sub: string; p
         {children}
       </button>
       {open && (
-        <span id={id} role="group" aria-label="Profile" aria-live="polite"
+        <span ref={card} id={id} role="group" aria-label="Profile" aria-live="polite"
           className="absolute left-0 top-full z-50 mt-2 block w-72 max-w-[calc(100vw-2.5rem)] rounded-2xl border rule bg-ink p-5 text-left shadow-lg">
           {p === undefined && <span className="block text-sm text-ash">Loading profile…</span>}
           {p === 'error' && <span className="block text-sm text-copper-hi">This profile could not be loaded.</span>}

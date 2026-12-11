@@ -118,7 +118,7 @@ export default async function ArticlePage({ params }: PageProps<'/blog/[slug]'>)
       )}
       {/* Last in the DOM so that below 1024 px it sticks to the bottom of the screen while the article is on screen and
           stops above the footer; at ≥ 1024 px it moves to the side column and sticks under the nav. */}
-      <EngagementBar slug={a.slug} url={canonical} title={a.title}
+      <EngagementBar articleId={a.id} slug={a.slug} url={canonical} title={a.title}
         className="sticky bottom-4 z-30 mt-10 lg:col-start-1 lg:row-span-3 lg:row-start-1 lg:top-32 lg:mt-0 lg:self-start" />
     </div>
   );

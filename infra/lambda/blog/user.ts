@@ -3,7 +3,7 @@ import { DynamoDBDocumentClient, GetCommand, PutCommand, UpdateCommand, DeleteCo
 import { CognitoIdentityProviderClient, AdminGetUserCommand, AdminDeleteUserCommand } from '@aws-sdk/client-cognito-identity-provider';
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from 'aws-lambda';
 import { json, parseJson, claims, routeKey, type Claims } from './http';
-import { userKey, statsKey } from './keys';
+import { art, userKey, statsKey } from './keys';
 import { LIMITS } from '../../../web/src/lib/blog/rules';
 import type { MyProfile } from '../../../web/src/lib/blog/types';
 
@@ -23,8 +23,12 @@ const TEXT_FIELDS = ['name', 'headline', 'profession', 'role', 'country', 'city'
 const err = (status: number, error: string) => json(status, { error });
 const bad = () => err(400, 'invalid');
 const isName = (e: unknown, name: string) => (e as Error | undefined)?.name === name;
-/** Control and format characters (incl. bidi overrides such as U+202E) removed, then trimmed. */
-const cleanText = (v: string) => v.replace(/[\p{Cc}\p{Cf}]/gu, '').trim();
+/** Control characters and bidi controls (U+202E etc.) removed, then trimmed. ZWJ/ZWNJ stay: names and emoji need them. */
+const cleanText = (v: string) => v.replace(/[\p{Cc}\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu, '').trim();
+const ID_RE = /^[A-Za-z0-9-]{1,40}$/; // as in public.ts
+const likeKey = (id: string, sub: string) => ({ pk: `ART#${id}`, sk: `LIKE#${sub}` });
+const reasons = (x: unknown) => isName(x, 'TransactionCanceledException')
+  ? ((x as { CancellationReasons?: { Code?: string }[] }).CancellationReasons ?? []).map((r) => r?.Code) : [];
 
 function toMe(p: Item): MyProfile {
   const out: MyProfile = { sub: p.sub, name: p.name, email: p.email ?? '', emailPublic: p.emailPublic === true };
@@ -132,9 +136,7 @@ export function makeUserHandler({ ddb, cognito, tableName: TableName, userPoolId
           { Update: { TableName, Key: statsKey(String(l.pk).slice(4)), UpdateExpression: 'ADD likes :d', ExpressionAttributeValues: { ':d': -1 } } },
         ] }));
       } catch (x) {
-        const gone = isName(x, 'TransactionCanceledException')
-          && (x as { CancellationReasons?: { Code?: string }[] }).CancellationReasons?.[0]?.Code === 'ConditionalCheckFailed';
-        if (!gone) throw x;
+        if (reasons(x)[0] !== 'ConditionalCheckFailed') throw x; // only "this like is already gone" is skipped
       }
     }
     await ddb.send(new DeleteCommand({ TableName, Key: userKey(c.sub) }));
@@ -146,11 +148,60 @@ export function makeUserHandler({ ddb, cognito, tableName: TableName, userPoolId
     return { statusCode: 204 };
   }
 
+  const likeCount = async (id: string): Promise<number> =>
+    (await ddb.send(new GetCommand({ TableName, Key: statsKey(id), ConsistentRead: true }))).Item?.likes ?? 0;
+
+  async function getLike(c: Claims, id: string): Promise<Res> {
+    const [like, likes] = await Promise.all([
+      ddb.send(new GetCommand({ TableName, Key: likeKey(id, c.sub), ConsistentRead: true })), likeCount(id),
+    ]);
+    return json(200, { liked: !!like.Item, likes });
+  }
+
+  /**
+   * Like/unlike in one transaction: [0] the article is live, [1] the conditional put/delete of the like (R7-8 schema,
+   * the one DELETE /me removes), [2] `ADD likes ±1`. Already in the asked state → [1] fails → the current state, count
+   * unchanged. Not live → 404. Any other cancellation (a conflict with a view's STATS update, throttling) → 500.
+   * ponytail: the ConditionCheck is billed on the article item's size (a 200 KB body ≈ 400 WRU per like, ~$0.0005);
+   * same upgrade as the view route's read: a small `live` flag on the STATS/SLUG item.
+   */
+  async function setLike(c: Claims, id: string, on: boolean): Promise<Res> {
+    const at = new Date(now()).toISOString();
+    const write = on
+      ? { Put: { TableName, ConditionExpression: 'attribute_not_exists(pk)', Item: {
+        ...likeKey(id, c.sub), gsi1pk: `USER#${c.sub}`, gsi1sk: `LIKE#${at}`, sub: c.sub, articleId: id, createdAt: at,
+      } } }
+      : { Delete: { TableName, Key: likeKey(id, c.sub), ConditionExpression: 'attribute_exists(pk)' } };
+    try {
+      await ddb.send(new TransactWriteCommand({ TransactItems: [
+        { ConditionCheck: {
+          TableName, Key: art(id), ConditionExpression: '#s = :pub AND attribute_exists(published) AND attribute_exists(slug)',
+          ExpressionAttributeNames: { '#s': 'status' }, ExpressionAttributeValues: { ':pub': 'published' },
+        } },
+        write,
+        { Update: { TableName, Key: statsKey(id), UpdateExpression: 'ADD likes :d', ExpressionAttributeValues: { ':d': on ? 1 : -1 } } },
+      ] }));
+    } catch (x) {
+      const r = reasons(x);
+      if (r[0] === 'ConditionalCheckFailed') return err(404, 'not_found');
+      if (r[1] !== 'ConditionalCheckFailed') throw x;
+    }
+    return json(200, { liked: on, likes: await likeCount(id) });
+  }
+
   return async (e: APIGatewayProxyEventV2): Promise<Res> => {
     try {
       const c = claims(e);
       if (!c) return err(401, 'unauthorized');
-      switch (routeKey(e)) {
+      const route = routeKey(e);
+      if (route.endsWith(' /blog/articles/{id}/like')) {
+        const id = e.pathParameters?.id ?? '';
+        if (!ID_RE.test(id)) return bad();
+        if (route === 'GET /blog/articles/{id}/like') return await getLike(c, id);
+        if (route === 'PUT /blog/articles/{id}/like') return await setLike(c, id, true);
+        if (route === 'DELETE /blog/articles/{id}/like') return await setLike(c, id, false);
+      }
+      switch (route) {
         case 'GET /me': return await getMe(c);
         case 'PUT /me': return await putMe(c, e);
         case 'DELETE /me': return await deleteMe(c);

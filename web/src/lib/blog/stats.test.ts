@@ -48,6 +48,35 @@ describe('articleStats', () => {
   });
 });
 
+describe('updateArticleStats (R7-9)', () => {
+  it('patches the remembered answer and notifies subscribers, without a refetch', async () => {
+    fetchMock.mockResolvedValue(json(200, { views: 3, readers: 2, likes: 1, comments: 5 }));
+    const { articleStats, updateArticleStats, subscribeStats } = await fresh();
+    await articleStats('p');
+    const seen: number[] = [];
+    const off = subscribeStats(() => { articleStats('p').then((r) => { if (r.ok) seen.push(r.data.likes); }); });
+    await updateArticleStats('p', { likes: 2 });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(seen).toEqual([2]);
+    expect(await articleStats('p')).toMatchObject({ ok: true, data: { views: 3, likes: 2, comments: 5 } });
+    off();
+    await updateArticleStats('p', { comments: 6 });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(seen).toEqual([2]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves a slug that was never read, or whose read failed, alone', async () => {
+    fetchMock.mockResolvedValue(json(404, { error: 'not_found' }));
+    const { articleStats, updateArticleStats } = await fresh();
+    await updateArticleStats('never', { likes: 1 });
+    await articleStats('gone');
+    await updateArticleStats('gone', { likes: 1 });
+    expect(await articleStats('gone')).toMatchObject({ ok: false, status: 404 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('cardStats', () => {
   it('collects the ids of one tick into a single GET', async () => {
     fetchMock.mockResolvedValue(json(200, { a: { views: 1, readers: 1, likes: 0, comments: 0 }, b: { views: 2, readers: 1, likes: 0, comments: 0 } }));

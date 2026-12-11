@@ -274,6 +274,18 @@ describe('BlogStack', { timeout: 30_000 }, () => { // each new BlogStack bundles
     t.hasResourceProperties('AWS::Lambda::Function', { Environment: { Variables: { TABLE_NAME: Match.anyValue(), USER_POOL_ID: 'us-east-1_PDZIZtYgE' } } });
   });
 
+  it('likes: PUT/DELETE/GET …/like on blog-user with the site authorizer; GET …/likes is public on blog-public', () => {
+    const site = Object.entries(apis()).find(([, a]) => a.Properties.Name === 'blog-api')![0];
+    const routes = Object.values(t.findResources('AWS::ApiGatewayV2::Route')).map((r: any) => r.Properties).filter((r) => r.ApiId.Ref === site);
+    const target = (key: string) => JSON.stringify(routes.find((x) => x.RouteKey === key)?.Target);
+    for (const key of ['PUT /blog/articles/{id}/like', 'DELETE /blog/articles/{id}/like', 'GET /blog/articles/{id}/like']) {
+      expect(routes.find((x) => x.RouteKey === key)?.AuthorizationType, key).toBe('JWT');
+      expect(target(key)).toBe(target('GET /me'));
+    }
+    expect(routes.find((x) => x.RouteKey === 'GET /blog/articles/{id}/likes')?.AuthorizationType ?? 'NONE').toBe('NONE');
+    expect(target('GET /blog/articles/{id}/likes')).toBe(target('GET /users/{sub}'));
+  });
+
   it('blog-user (R7-11, R7-2): reads the table, writes only USER#/ART#/RL# items, AdminGetUser/AdminDeleteUser on the pool', () => {
     const stmts = stmtsOf('BlogUserFn');
     const writes = stmts.filter((s) => [s.Action].flat().some((a: string) => /^dynamodb:(PutItem|UpdateItem|DeleteItem)$/.test(a)));
