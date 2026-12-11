@@ -16,6 +16,7 @@
 .article table { width: 100%; border-collapse: collapse; font-size: .95em; }
 .article th, .article td { border: 1px solid var(--rule); padding: .5em .75em; text-align: left; }
 .article th { color: var(--copper-hi); }
+.article tbody th { color: inherit; font-weight: inherit; }
 .article code { font-family: var(--font-mono); font-size: .9em; color: var(--copper-hi); }
 .article pre { background: #141416; border: 1px solid var(--rule); padding: 1em; overflow-x: auto; }
 .article pre code { color: var(--bone); font-size: .875rem; line-height: 1.6; }

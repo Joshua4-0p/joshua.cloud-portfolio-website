@@ -49,6 +49,8 @@ describe('renderArticle', () => {
     expect(new DOMParser().parseFromString(h, 'text/html').querySelector('[id],[name]')).toBeNull();
   });
   it('only https images', () => expect(renderArticle('![x](http://a/b.png)')).not.toContain('src='));
+  it('body images load lazily and decode async', () =>
+    expect(renderArticle('![x](https://a/b.png)')).toBe('<p><img src="https://a/b.png" alt="x" loading="lazy" decoding="async"></p>'));
 });
 
 describe('renderComment', () => {
@@ -69,6 +71,12 @@ describe('scroll boxes', () => {
   it('a table is wrapped in a focusable, named, Lenis-safe scroll region', () => {
     expect(renderArticle('| a | b |\n| - | - |\n| 1 | 2 |')).toMatch(
       /^<div class="table-scroll" role="region" aria-label="Table" tabindex="0" data-lenis-prevent><table>[\s\S]*<\/table><\/div>$/);
+  });
+  it('a blank top-left header cell makes the first column row headers; otherwise cells stay data cells', () => {
+    const rows = (md: string) => [...new DOMParser().parseFromString(renderArticle(md), 'text/html').querySelectorAll('tbody tr')]
+      .map((tr) => [...tr.children].map((c) => c.tagName + (c.getAttribute('scope') ?? '')).join());
+    expect(rows('|  | A |\n| - | - |\n| x | 1 |')).toEqual(['THrow,TD']);
+    expect(rows('| k | A |\n| - | - |\n| x | 1 |')).toEqual(['TD,TD']);
   });
 });
 

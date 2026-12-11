@@ -52,10 +52,22 @@ const rehypeLinkRel = (rel: string, blank: boolean): Plugin<[], HRoot> => () => 
 // Code blocks and tables scroll sideways on narrow screens instead of widening the page (WCAG 1.4.10). A scroll box
 // must be reachable by keyboard (2.1.1), and Lenis must leave its wheel/touch scrolling alone.
 const scrollBox = { tabIndex: 0, dataLenisPrevent: true };
+const kids = (el: Element, tag: string) => el.children.filter((c): c is Element => c.type === 'element' && c.tagName === tag);
+// A blank top-left header cell means the first column labels the rows (a comparison table): those cells become row
+// headers, so every data cell has a header (WCAG 1.3.1, axe td-has-header).
+function rowHeaders(table: Element) {
+  const corner = kids(table, 'thead').flatMap((h) => kids(h, 'tr'))[0]?.children.find((c): c is Element => c.type === 'element');
+  if (!corner || corner.children.some((c) => c.type !== 'text' || c.value.trim())) return;
+  for (const tr of kids(table, 'tbody').flatMap((b) => kids(b, 'tr'))) {
+    const first = kids(tr, 'td')[0];
+    if (first) Object.assign(first, { tagName: 'th', properties: { ...first.properties, scope: 'row' } });
+  }
+}
 const rehypeScrollBoxes: Plugin<[], HRoot> = () => tree => {
   visit(tree, 'element', (el: Element, index, parent: HRoot | Element | undefined) => {
     if (el.tagName === 'pre') el.properties = { ...el.properties, ...scrollBox };
     if (el.tagName === 'table' && parent && index !== undefined) {
+      rowHeaders(el);
       parent.children[index] = {
         type: 'element', tagName: 'div',
         properties: { className: ['table-scroll'], role: 'region', ariaLabel: 'Table', ...scrollBox },
@@ -63,6 +75,14 @@ const rehypeScrollBoxes: Plugin<[], HRoot> = () => tree => {
       };
       return 'skip';
     }
+  });
+};
+
+// Body images are never above the fold (title, byline and cover come first): load and decode them off the critical path.
+// Runs after sanitize, which would drop these attributes.
+const rehypeLazyImages: Plugin<[], HRoot> = () => tree => {
+  visit(tree, 'element', (el: Element) => {
+    if (el.tagName === 'img') el.properties = { ...el.properties, loading: 'lazy', decoding: 'async' };
   });
 };
 
@@ -111,6 +131,7 @@ const articlePipeline = (mediaHost?: string) => unified()
   .use(rehypeHighlight, { detect: false })
   .use(rehypeLinkRel('noopener noreferrer', true))
   .use(rehypeScrollBoxes)
+  .use(rehypeLazyImages)
   .use(rehypeStringify);
 const article = articlePipeline();
 const previews = new Map<string, ReturnType<typeof articlePipeline>>();
