@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect } from './fixtures';
-import { API, ARTICLE, KEY, SUB, cognito, seedSession } from './account-helpers';
+import { API, ARTICLE, KEY, SUB, cognito, google, panel, seedSession } from './account-helpers';
 
 const me = (over: Record<string, unknown> = {}) => ({ sub: SUB, name: 'Ada Lovelace', email: 'ada@example.com', emailPublic: false, ...over });
 
@@ -34,9 +34,10 @@ const navSignIn = (page: Page) => page.getByRole('navigation', { name: 'Primary'
 
 test('first sign-in lands on /account/ with the Google name pre-filled and optional fields editable', async ({ page }) => {
   const db = await api(page, me({ created: true }));
-  await cognito(page);
+  const seen = await cognito(page);
   await page.goto(ARTICLE);
   await navSignIn(page).click();
+  await google(page).click();
   await expect(page).toHaveURL(/\/account\/$/); // not back to the article: the profile was just created
   await expect(page.getByText(/Welcome! Your name and picture come from your sign-in/)).toBeVisible();
   await expect(page.getByLabel('Name')).toHaveValue('Ada Lovelace');
@@ -50,17 +51,81 @@ test('first sign-in lands on /account/ with the Google name pre-filled and optio
   expect(put.body).toMatchObject({ name: 'Ada Lovelace', headline: 'Cloud Architect | DevOps Engineer', role: 'Lead', emailPublic: false });
   expect(put.body).not.toHaveProperty('sub');
   expect(db.calls.filter((c) => c.call === 'GET /me')).toHaveLength(1); // one GET /me for the callback and the form
+  expect(seen.idp).toEqual(['Google']);
   // the nav now shows the avatar
   await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Your account' })).toBeVisible();
 });
 
 test('a returning sign-in goes back to the page it started from', async ({ page }) => {
   await api(page);
-  await cognito(page);
+  const seen = await cognito(page);
   await page.goto(ARTICLE);
   await navSignIn(page).click();
+  await google(page).click();
   await expect(page).toHaveURL(new RegExp(`${ARTICLE}$`));
   await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Your account' })).toBeVisible();
+  expect(seen.idp).toEqual(['Google']);
+});
+
+test('the panel opens from the nav with the copy, Esc closes it and focus returns to SIGN IN', async ({ page }) => {
+  await page.goto(ARTICLE);
+  const url = page.url();
+  await navSignIn(page).click();
+  const p = panel(page);
+  await expect(p.getByText('JOIN THE CONVERSATION')).toBeVisible();
+  await expect(p.getByRole('heading', { name: 'SIGN IN' })).toBeVisible();
+  await expect(p.getByText('Like articles, comment and reply.')).toBeVisible();
+  await expect(p.getByText('No password: use your Google account.')).toBeVisible();
+  await expect(google(page)).toBeVisible();
+  await expect(p.getByText('We keep your name, photo and the profile details you add.')).toBeVisible();
+  await expect(p.getByRole('link', { name: 'Privacy →' })).toHaveAttribute('href', '/privacy/');
+  expect(page.url()).toBe(url);
+  await page.keyboard.press('Escape');
+  await expect(p).toBeHidden();
+  await expect(navSignIn(page)).toBeFocused();
+  // the backdrop and ✕ close it too
+  await navSignIn(page).click();
+  await page.mouse.click(100, 400);
+  await expect(p).toBeHidden();
+  await navSignIn(page).click();
+  await p.getByRole('button', { name: 'Close' }).click();
+  await expect(p).toBeHidden();
+});
+
+test('Continue with Google goes to authorize with identity_provider=Google once, even on a double click', async ({ page }) => {
+  await api(page);
+  const seen = await cognito(page);
+  await page.goto(ARTICLE);
+  await navSignIn(page).click();
+  await google(page).dblclick();
+  await expect(page).toHaveURL(new RegExp(`${ARTICLE}$`));
+  await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Your account' })).toBeVisible();
+  expect(seen.authorize).toBe(1);
+  expect(seen.idp).toEqual(['Google']);
+});
+
+test('phone menu: SIGN IN closes the menu and opens the panel; closing it focuses Open menu', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(ARTICLE);
+  await page.getByRole('button', { name: 'Open menu' }).click();
+  await page.getByRole('dialog', { name: 'Menu' }).getByRole('button', { name: 'SIGN IN' }).click();
+  await expect(page.getByRole('dialog', { name: 'Menu' })).toHaveCount(0);
+  await expect(panel(page)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(panel(page)).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Open menu' })).toBeFocused();
+});
+
+test('the panel has no serious/critical axe violations at 1440 and 390 px', async ({ page }) => {
+  for (const vp of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(vp);
+    await page.goto(ARTICLE);
+    if (vp.width < 1024) await page.getByRole('button', { name: 'Open menu' }).click();
+    await page.getByRole('button', { name: 'SIGN IN' }).click();
+    await expect(google(page)).toBeVisible();
+    const r = await new AxeBuilder({ page }).analyze();
+    expect(r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${vp.width}px ${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([]);
+  }
 });
 
 test('R7-3: "Already found an entry for username" signs in again once, automatically; twice in a row shows the error', async ({ page }) => {
@@ -70,6 +135,7 @@ test('R7-3: "Already found an entry for username" signs in again once, automatic
   const seen = await cognito(page, () => (alwaysFail || ++n === 1 ? linked : { code: 'c1' }));
   await page.goto('/account/');
   await page.getByRole('main').getByRole('button', { name: 'Sign in' }).click();
+  await google(page).click();
   await expect(page.getByLabel('Name')).toHaveValue('Ada Lovelace');
   expect(seen.authorize).toBe(2);
 
@@ -78,8 +144,10 @@ test('R7-3: "Already found an entry for username" signs in again once, automatic
   await expect(page).toHaveURL(/\/$/);
   await page.goto('/account/');
   await page.getByRole('main').getByRole('button', { name: 'Sign in' }).click();
+  await google(page).click();
   await expect(page.getByRole('alert').filter({ hasText: 'Sign-in did not complete' })).toBeVisible();
   expect(seen.authorize).toBe(4); // the click and one automatic retry, no loop
+  expect(seen.idp).toEqual(['Google', 'Google', 'Google', 'Google']);
 });
 
 test('profile card opens from a name and closes with Esc', async ({ page }) => {
@@ -172,7 +240,9 @@ test('Sign in: a sign-in chunk that cannot load shows a message instead of faili
   await page.waitForLoadState('networkidle');
   await page.route(/\/_next\/static\/.*\.js/, (r) => r.abort()); // as offline, or the chunk gone after a deploy
   await navSignIn(page).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Sign-in could not start' })).toBeVisible();
+  await google(page).click();
+  await expect(panel(page).getByRole('status').filter({ hasText: 'Sign-in could not start' })).toBeVisible();
+  await expect(google(page)).toBeEnabled(); // busy cleared: it can be tried again
   expect(rejections).toEqual([]);
 });
 

@@ -21,17 +21,22 @@ export async function seedSession(page: Page, profile: Record<string, unknown> =
   await page.addInitScript(([k, v]) => { if (!sessionStorage.getItem('seeded')) { localStorage.setItem(k, v); sessionStorage.setItem('seeded', '1'); } }, [KEY, JSON.stringify(user)]);
 }
 
+/** The sign-in panel, and its "Continue with Google" button. */
+export const panel = (page: Page) => page.getByRole('dialog', { name: 'SIGN IN' });
+export const google = (page: Page) => panel(page).getByRole('button', { name: 'Continue with Google' });
+
 /**
  * Cognito's managed login: /oauth2/authorize answers each sign-in with `next()` (code or error) by redirecting back to
  * the callback; /oauth2/token returns tokens for the code; /logout lands on the home page.
  */
 export async function cognito(page: Page, next: () => Record<string, string> = () => ({ code: 'c1' })) {
-  const seen = { authorize: 0, logout: 0 };
+  const seen = { authorize: 0, logout: 0, idp: [] as (string | null)[] };
   await page.route(AUTH, async (route: Route) => {
     const u = new URL(route.request().url());
     const cors = { 'access-control-allow-origin': '*' };
     if (u.pathname === '/oauth2/authorize') {
       seen.authorize++;
+      seen.idp.push(u.searchParams.get('identity_provider'));
       const back = new URLSearchParams({ ...next(), state: u.searchParams.get('state')! });
       return route.fulfill({ status: 302, headers: { location: `${u.searchParams.get('redirect_uri')}?${back}` } });
     }

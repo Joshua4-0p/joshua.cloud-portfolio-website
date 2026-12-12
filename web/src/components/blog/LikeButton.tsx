@@ -2,12 +2,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { blogApi } from '@/lib/blog/api';
 import { updateArticleStats } from '@/lib/blog/stats';
-import { parseSessionHint, readSessionEntry } from '@/lib/session-hint';
+import { openSignIn, parseSessionHint, readSessionEntry } from '@/lib/session-hint';
 
 type LikeState = { liked: boolean; likes: number };
 const signedIn = () => !!parseSessionHint(readSessionEntry());
-// The sign-in code (oidc-client-ts) loads only here, on click (ruling R7-5); back to this article afterwards.
-const signIn = async () => (await import('@/lib/auth')).signIn(location.pathname + location.search);
 
 /**
  * Like (design §8.3): an optimistic toggle that rolls back when the API refuses. `aria-pressed` carries the state and
@@ -41,8 +39,8 @@ export default function LikeButton({ articleId, slug, likes }: { articleId: stri
   }, [error]);
 
   const shown = mine ?? { liked: false, likes };
-  // Offline, or the chunk is gone after a deploy: say so instead of an unhandled rejection.
-  const startSignIn = () => signIn().catch(() => setError('Sign-in could not start. Try again.'));
+  // The sign-in panel; back to this article afterwards.
+  const startSignIn = () => openSignIn(location.pathname + location.search);
 
   async function toggle() {
     if (busy.current) return;

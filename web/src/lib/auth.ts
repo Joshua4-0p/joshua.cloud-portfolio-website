@@ -32,8 +32,8 @@ function manager(): UserManager {
     userStore: new WebStorageStateStore({ store: localStorage }),
     automaticSilentRenew: false, // getAccessToken refreshes on demand
     loadUserInfo: false, // the ID token already carries name/email/picture
-    // The admin client is Google only: skip the managed login chooser.
-    extraQueryParams: isAdminSite() ? { identity_provider: 'Google' } : undefined,
+    // Both sites sign in with Google only: straight to Google, never the managed login screen.
+    extraQueryParams: { identity_provider: 'Google' },
   });
   return mgr;
 }

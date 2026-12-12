@@ -6,7 +6,7 @@ import { buildTree, replyTarget, timeAgo, type CommentNode } from '@/lib/blog/co
 import { LIMITS } from '@/lib/blog/rules';
 import { updateArticleStats } from '@/lib/blog/stats';
 import type { CommentDTO } from '@/lib/blog/types';
-import { hintGroups, parseSessionHint, readSessionEntry, subscribeSession, type SessionHint } from '@/lib/session-hint';
+import { hintGroups, openSignIn, parseSessionHint, readSessionEntry, subscribeSession, type SessionHint } from '@/lib/session-hint';
 import ProfileCard, { Avatar } from './ProfileCard';
 import SignInButton from './SignInButton';
 
@@ -22,7 +22,6 @@ const prose = 'mt-3 break-words leading-relaxed text-bone/90 [&>*+*]:mt-3 [&_a]:
   + '[&_pre]:bg-[#141416] [&_pre]:p-3 [&_pre_code]:text-bone [&_ul]:list-disc [&_ol]:list-decimal [&_ul]:pl-6 [&_ol]:pl-6 '
   + '[&_blockquote]:border-l-2 [&_blockquote]:border-copper [&_blockquote]:pl-3 [&_blockquote]:text-ash';
 const exact = (iso: string) => new Date(iso).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
-const signIn = async () => (await import('@/lib/auth')).signIn(location.pathname + location.search + '#comments');
 
 function problem(r: Fail, what: 'post' | 'edit' | 'delete'): string {
   if (r.status === 409) return 'This thread is full — start a new comment.';
@@ -116,7 +115,7 @@ export default function Comments({ articleId, slug }: { articleId: string; slug:
 
   const signedOut = (r: Fail) => {
     if (r.status !== 401) return false;
-    signIn().catch(() => setToast('Sign-in could not start. Try again.'));
+    openSignIn(location.pathname + location.search + '#comments');
     return true;
   };
 

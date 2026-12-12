@@ -1,11 +1,12 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { signIn, signOut } from '@/lib/auth';
+import { signOut } from '@/lib/auth';
 import { useSession } from '@/lib/use-session';
 import { blogApi, type ApiResult } from '@/lib/blog/api';
 import type { MyProfile } from '@/lib/blog/types';
 import ProfileForm from './blog/ProfileForm';
 import ProfileCard from './blog/ProfileCard';
+import SignInButton from './blog/SignInButton';
 
 const button = 'rounded-full bg-copper px-6 py-3 font-medium text-ink hover:bg-copper-hi';
 const ghost = 'rounded-full border rule px-6 py-3 font-medium text-bone hover:border-copper hover:text-copper-hi';
@@ -25,7 +26,7 @@ export default function AccountPanel() {
         <>
           {s.error && <p role="alert" className="mb-6 text-copper-hi">{s.error}</p>}
           <p className="text-bone/80">Sign in to like articles and join the conversation.</p>
-          <button type="button" className={`mt-8 ${button}`} onClick={() => void signIn('/account/')}>Sign in</button>
+          <SignInButton returnTo="/account/" className={`mt-8 ${button}`} />
         </>
       )}
       {s.status === 'in' && <Profile />}

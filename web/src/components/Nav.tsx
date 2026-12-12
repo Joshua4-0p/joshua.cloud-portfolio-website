@@ -3,8 +3,9 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { usePathname } from 'next/navigation';
 import Emblem from './Emblem';
 import SignInButton from './blog/SignInButton';
+import SignInPanel from './blog/SignInPanel';
 import { Avatar } from './blog/ProfileCard';
-import { parseSessionHint, readSessionEntry, subscribeSession } from '@/lib/session-hint';
+import { SIGN_IN_EVENT, parseSessionHint, readSessionEntry, subscribeSession } from '@/lib/session-hint';
 
 export const NAV_LINKS = [
   { label: 'ABOUT', href: '#about' },
@@ -47,6 +48,13 @@ export default function Nav() {
     onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  // The sign-in panel opens on top: the phone menu (and its Tab/Esc handler) goes away.
+  useEffect(() => {
+    const close = () => setOpen(false);
+    addEventListener(SIGN_IN_EVENT, close);
+    return () => removeEventListener(SIGN_IN_EVENT, close);
   }, []);
 
   useEffect(() => {
@@ -144,6 +152,7 @@ export default function Nav() {
           <div className="mt-8"><AccountItem menu /></div>
         </div>
       )}
+      <SignInPanel />
     </>
   );
 }

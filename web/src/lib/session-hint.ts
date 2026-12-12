@@ -47,6 +47,12 @@ export function subscribeSession(cb: () => void): () => void {
   return () => { removeEventListener('storage', cb); removeEventListener(SESSION_EVENT, cb); };
 }
 
+/** Opens the sign-in panel (mounted once, in Nav); after sign-in the reader returns to `returnTo`, by default right here. */
+export const SIGN_IN_EVENT = 'blog:signin';
+export function openSignIn(returnTo?: string): void {
+  dispatchEvent(new CustomEvent(SIGN_IN_EVENT, { detail: returnTo ?? location.pathname + location.search + location.hash }));
+}
+
 /** Initials for an avatar without a picture: "Ada Lovelace" → "AL". */
 export const initials = (name = '') =>
   name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0]!.toUpperCase()).join('') || '?';

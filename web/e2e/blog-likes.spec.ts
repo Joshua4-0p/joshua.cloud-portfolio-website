@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect } from './fixtures';
-import { API, ARTICLE, SUB, cognito, seedSession } from './account-helpers';
+import { API, ARTICLE, SUB, cognito, google, panel as signInPanel, seedSession } from './account-helpers';
 
 // Likes and the likers list (Task 27), against an in-memory API. ARTICLE is the fixture `fx-standalone`.
 const ID = 'fx-standalone';
@@ -101,7 +101,9 @@ test('signed-out like opens sign-in', async ({ page }) => {
   await page.waitForLoadState('networkidle');
   expect(db.calls.some((c) => c.call.endsWith('/like'))).toBe(false); // no stored session: no GET …/like
   await likeButton(page).click();
+  await google(page).click();
   await expect.poll(() => seen.authorize).toBe(1);
+  expect(seen.idp).toEqual(['Google']);
   // back on the article it started from, signed in, and the click did not like anything by itself
   await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Your account' })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`${ARTICLE}$`));
@@ -190,8 +192,19 @@ test('a sign-in that cannot load (offline, or a chunk gone after a deploy) says 
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(ARTICLE);
   await likeButton(page).click();
-  await expect(bar(page).getByRole('status').filter({ hasText: 'Sign-in could not start' })).toBeVisible();
+  await google(page).click();
+  await expect(signInPanel(page).getByRole('status').filter({ hasText: 'Sign-in could not start' })).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test('signed-out like opens the panel, not a redirect', async ({ page }) => {
+  await likesApi(page);
+  const seen = await cognito(page);
+  await page.goto(ARTICLE);
+  await likeButton(page).click();
+  await expect(signInPanel(page)).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`${ARTICLE}$`));
+  expect(seen.authorize).toBe(0);
 });
 
 test('the likers panel never drops focus: failed Load more, retry, an empty last page; a stale answer after reopening is ignored', async ({ page }) => {

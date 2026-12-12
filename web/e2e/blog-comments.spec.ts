@@ -1,7 +1,7 @@
 import type { Page, Locator } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect } from './fixtures';
-import { API, ARTICLE, SUB, seedSession } from './account-helpers';
+import { API, ARTICLE, SUB, cognito, google, panel, seedSession } from './account-helpers';
 
 // Threaded comments (Task 28), against an in-memory API that keeps the server's rules (level-3 flattening, owner/admin
 // delete, "[deleted]" when a comment has replies). ARTICLE is the fixture `fx-standalone`.
@@ -254,6 +254,19 @@ test('signed-out user reads threads and sees Sign in to comment', async ({ page 
   await expect(section(page).getByRole('group', { name: 'Profile' })).toContainText('Cloud Architect');
   expect(db.calls.some((c) => c.call.startsWith('GET /users/'))).toBe(false);
   expect(db.calls.filter((c) => c.call.endsWith('/comments')).every((c) => !c.auth)).toBe(true);
+});
+
+test('Sign in to comment opens the panel and returns to #comments', async ({ page }) => {
+  await commentsApi(page);
+  const seen = await cognito(page);
+  await open(page);
+  await section(page).getByRole('button', { name: 'Sign in to comment' }).click();
+  await expect(panel(page)).toBeVisible();
+  expect(seen.authorize).toBe(0);
+  await google(page).click();
+  await expect(page).toHaveURL(new RegExp(`${ARTICLE}#comments$`));
+  await expect(box(page, 'Add a comment')).toBeVisible();
+  expect(seen.idp).toEqual(['Google']);
 });
 
 test('admin sees Delete (not Edit) on someone else\'s comment', async ({ page }) => {

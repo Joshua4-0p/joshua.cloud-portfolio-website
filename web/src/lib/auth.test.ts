@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { currentUser, getAccessToken, ISSUER } from './auth';
+import { OidcClient } from 'oidc-client-ts';
+import { currentUser, getAccessToken, ISSUER, signIn } from './auth';
 
 const b64 = (o: object) => btoa(JSON.stringify(o)).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
 const jwt = (claims: object) => `${b64({ alg: 'none' })}.${b64(claims)}.sig`;
@@ -28,6 +29,21 @@ describe('auth', () => {
 
   it('currentUser is null when signed out', async () => {
     expect(await currentUser()).toBeNull();
+  });
+
+  it('authorize URL carries identity_provider=Google on the portfolio site', async () => {
+    // Keep the built URL, then stop before oidc-client-ts navigates (jsdom has no navigation).
+    let url = '';
+    const create = OidcClient.prototype.createSigninRequest;
+    const spy = vi.spyOn(OidcClient.prototype, 'createSigninRequest').mockImplementation(async function (this: OidcClient, args) {
+      url = (await create.call(this, args)).url;
+      throw new Error('stop');
+    });
+    await expect(signIn('/x')).rejects.toThrow('stop');
+    spy.mockRestore();
+    const q = new URL(url).searchParams;
+    expect(q.get('identity_provider')).toBe('Google');
+    expect(q.get('redirect_uri')).toMatch(/\/account\/$/);
   });
 
   describe('refresh failure', () => {
