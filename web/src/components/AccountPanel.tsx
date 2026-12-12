@@ -5,17 +5,18 @@ import { useSession } from '@/lib/use-session';
 import { blogApi, type ApiResult } from '@/lib/blog/api';
 import type { MyProfile } from '@/lib/blog/types';
 import ProfileForm from './blog/ProfileForm';
-import ProfileCard from './blog/ProfileCard';
+import ProfileCard, { Avatar } from './blog/ProfileCard';
 import SignInButton from './blog/SignInButton';
 
 const button = 'rounded-full bg-copper px-6 py-3 font-medium text-ink hover:bg-copper-hi';
 const ghost = 'rounded-full border rule px-6 py-3 font-medium text-bone hover:border-copper hover:text-copper-hi';
 
 // One GET /me per page load. It creates the profile on the first sign-in (from the Cognito user) and says so with
-// `created`; that sign-in then stays here to invite the optional fields instead of returning to the page it began on.
+// `created`; that sign-in then stays here for the welcome step, which sends the reader on to `returnTo`.
+let returnTo = '';
 let meRequest: Promise<ApiResult<MyProfile>> | undefined;
 const loadMe = () => (meRequest ??= blogApi<MyProfile>('/me', { auth: true }));
-const firstSignIn = async () => { const r = await loadMe(); return r.ok && !!r.data.created; };
+const firstSignIn = async (to: string) => { returnTo = to; const r = await loadMe(); return r.ok && !!r.data.created; };
 
 export default function AccountPanel() {
   const s = useSession(firstSignIn);
@@ -37,28 +38,24 @@ export default function AccountPanel() {
 function Profile() {
   const [me, setMe] = useState<MyProfile | 'error' | null>(null);
   const [saves, setSaves] = useState(0);
-  const [welcome, setWelcome] = useState(false);
   useEffect(() => {
     void loadMe().then((r) => {
       meRequest = undefined; // a later visit (client-side navigation) reads fresh data
       setMe(r.ok ? r.data : 'error');
-      if (r.ok && r.data.created) setWelcome(true);
     });
   }, []);
 
   if (me === null) return <p className="text-bone/70">Loading your profile…</p>;
+  if (me !== 'error' && me.created) {
+    const done = (saved?: MyProfile) => (returnTo && returnTo !== '/account/' ? location.replace(returnTo) : setMe(saved ?? { ...me, created: undefined }));
+    return <Welcome me={me} onDone={done} />;
+  }
   return (
     <>
       {me === 'error'
         ? <p role="alert" className="text-copper-hi">Your profile could not be loaded. Please reload the page.</p>
         : (
           <>
-            {welcome && (
-              <p className="rounded-2xl border border-copper/50 p-5 text-bone/90">
-                Welcome! Your name and picture come from your sign-in. If you like, add a headline, profession, current
-                position, country or city so readers know who is behind your likes and comments. All optional, all editable later.
-              </p>
-            )}
             <ProfileForm me={me} onSaved={(p) => { setMe(p); setSaves((n) => n + 1); }} />
             <p className="mt-10 text-bone/80">
               How others see you: <ProfileCard key={saves} sub={me.sub}>{me.name}</ProfileCard>
@@ -69,6 +66,23 @@ function Profile() {
         <button type="button" className={ghost} onClick={() => void signOut()}>Sign out</button>
       </div>
       <DeleteAccount />
+    </>
+  );
+}
+
+/** First sign-in: the optional profile fields, then back to the page the sign-in started from. */
+function Welcome({ me, onDone }: { me: MyProfile; onDone: (saved?: MyProfile) => void }) {
+  const first = me.name.split(' ')[0].toUpperCase();
+  return (
+    <>
+      <h2 className="font-display text-5xl md:text-6xl">{first ? `WELCOME, ${first}` : 'WELCOME'}</h2>
+      <p className="mt-6 flex items-center gap-3 text-bone/85">
+        <Avatar name={me.name} picture={me.picture} /> {me.name} · from your Google account
+      </p>
+      <p className="mt-6 text-bone/85">Tell readers a little about you (all optional):</p>
+      <ProfileForm me={me} onSaved={onDone} submitLabel="Save and continue">
+        <button type="button" className={ghost} onClick={() => onDone()}>Skip for now →</button>
+      </ProfileForm>
     </>
   );
 }

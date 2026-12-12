@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { blogApi } from '@/lib/blog/api';
 import { LIMITS } from '@/lib/blog/rules';
 import type { MyProfile } from '@/lib/blog/types';
@@ -15,7 +15,9 @@ const TEXT = [
 type Field = (typeof TEXT)[number][0];
 
 /** Edit your own profile (brief §6.2): name required, everything else optional, email private unless opted in. */
-export default function ProfileForm({ me, onSaved }: { me: MyProfile; onSaved: (p: MyProfile) => void }) {
+export default function ProfileForm({ me, onSaved, submitLabel = 'Save profile', children }: {
+  me: MyProfile; onSaved: (p: MyProfile) => void; submitLabel?: string; children?: ReactNode;
+}) {
   const [v, setV] = useState<Record<Field, string>>(() => Object.fromEntries(TEXT.map(([f]) => [f, me[f] ?? ''])) as Record<Field, string>);
   const [emailPublic, setEmailPublic] = useState(me.emailPublic);
   const [state, setState] = useState<{ busy?: boolean; ok?: string; error?: string }>({});
@@ -50,8 +52,9 @@ export default function ProfileForm({ me, onSaved }: { me: MyProfile; onSaved: (
       </label>
       <div className="flex flex-wrap items-center gap-4 md:col-span-2">
         <button type="submit" disabled={state.busy} className="rounded-full bg-copper px-6 py-3 font-medium text-ink hover:bg-copper-hi disabled:opacity-60">
-          {state.busy ? 'Saving…' : 'Save profile'}
+          {state.busy ? 'Saving…' : submitLabel}
         </button>
+        {children}
         <p role="status" className="text-bone">{state.ok}</p>
         <p role="alert" className="text-copper-hi">{state.error}</p>
       </div>

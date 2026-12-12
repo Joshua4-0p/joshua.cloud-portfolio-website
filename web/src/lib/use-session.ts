@@ -24,13 +24,13 @@ function retryAfterLink(e: unknown): boolean {
 
 // Once per page load: a code can be exchanged only once (React dev mode runs effects twice).
 let callback: Promise<void> | undefined;
-function finishSignIn(stayHere?: () => Promise<boolean>): Promise<void> {
+function finishSignIn(stayHere?: (to: string) => Promise<boolean>): Promise<void> {
   const q = new URLSearchParams(location.search);
   if (!q.has('state') || !(q.has('code') || q.has('error'))) return Promise.resolve();
   return (callback ??= handleCallback().then(
     async (to) => {
       try { sessionStorage.removeItem(LINK_RETRY); } catch { /* storage unavailable */ }
-      if (to !== location.pathname && !(await stayHere?.())) return location.replace(to);
+      if (to !== location.pathname && !(await stayHere?.(to))) return location.replace(to);
       history.replaceState(null, '', location.pathname);
     },
     (e) => {
@@ -43,9 +43,9 @@ function finishSignIn(stayHere?: () => Promise<boolean>): Promise<void> {
 
 /**
  * The signed-in user, after completing a Cognito redirect if this page load is one (then it goes back to the page the
- * sign-in started from, unless `stayHere` resolves true). Follows sign-in/out in other tabs.
+ * sign-in started from, unless `stayHere(to)` resolves true). Follows sign-in/out in other tabs.
  */
-export function useSession(stayHere?: () => Promise<boolean>): Session {
+export function useSession(stayHere?: (to: string) => Promise<boolean>): Session {
   const [s, setS] = useState<Session>({ status: 'loading' });
   useEffect(() => {
     let live = true;

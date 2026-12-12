@@ -20,6 +20,7 @@ async function api(page: Page, first: Record<string, unknown> = me()) {
       db.profile = { ...db.profile, ...body };
       return ok(db.profile);
     }
+    if (call.endsWith('/comments')) return ok({ items: [] });
     if (call === 'DELETE /me') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*' } });
     if (call === `GET /users/${SUB}`) {
       const { sub, name, picture, headline, profession, role, country, email, emailPublic } = db.profile as Record<string, string>;
@@ -32,28 +33,55 @@ async function api(page: Page, first: Record<string, unknown> = me()) {
 
 const navSignIn = (page: Page) => page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'SIGN IN' });
 
-test('first sign-in lands on /account/ with the Google name pre-filled and optional fields editable', async ({ page }) => {
+test('first sign-in from an article: welcome step, Save and continue returns to the article', async ({ page }) => {
   const db = await api(page, me({ created: true }));
   const seen = await cognito(page);
   await page.goto(ARTICLE);
   await navSignIn(page).click();
   await google(page).click();
-  await expect(page).toHaveURL(/\/account\/$/); // not back to the article: the profile was just created
-  await expect(page.getByText(/Welcome! Your name and picture come from your sign-in/)).toBeVisible();
+  await expect(page).toHaveURL(/\/account\/$/); // not back yet: the profile was just created
+  await expect(page.getByRole('heading', { name: 'WELCOME, ADA' })).toBeVisible();
+  await expect(page.getByText('Ada Lovelace · from your Google account')).toBeVisible();
+  await expect(page.getByText('Tell readers a little about you (all optional):')).toBeVisible();
   await expect(page.getByLabel('Name')).toHaveValue('Ada Lovelace');
   await expect(page.getByLabel('Show my email on my profile')).not.toBeChecked();
   await page.getByLabel('Headline').fill('Cloud Architect | DevOps Engineer');
-  await page.getByLabel('Current position').fill('Lead');
-  await page.getByRole('button', { name: 'Save profile' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Profile saved.' })).toBeVisible();
+  await page.getByRole('button', { name: 'Save and continue' }).click();
+  await expect(page).toHaveURL(new RegExp(`${ARTICLE}$`));
   const put = db.calls.find((c) => c.call === 'PUT /me')!;
   expect(put.auth).toMatch(/^Bearer /);
-  expect(put.body).toMatchObject({ name: 'Ada Lovelace', headline: 'Cloud Architect | DevOps Engineer', role: 'Lead', emailPublic: false });
+  expect(put.body).toMatchObject({ name: 'Ada Lovelace', headline: 'Cloud Architect | DevOps Engineer', emailPublic: false });
   expect(put.body).not.toHaveProperty('sub');
   expect(db.calls.filter((c) => c.call === 'GET /me')).toHaveLength(1); // one GET /me for the callback and the form
   expect(seen.idp).toEqual(['Google']);
-  // the nav now shows the avatar
   await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Your account' })).toBeVisible();
+});
+
+test('first sign-in: Skip for now returns to #comments without saving', async ({ page }) => {
+  const db = await api(page, me({ created: true }));
+  await cognito(page);
+  await page.goto(ARTICLE);
+  await page.locator('#comments').scrollIntoViewIfNeeded();
+  await page.getByRole('button', { name: 'Sign in to comment' }).click();
+  await google(page).click();
+  await page.getByRole('button', { name: 'Skip for now →' }).click();
+  await expect(page).toHaveURL(new RegExp(`${ARTICLE}#comments$`));
+  expect(db.calls.some((c) => c.call === 'PUT /me')).toBe(false);
+});
+
+test('first sign-in started on /account/: Skip shows the account view, no reload', async ({ page }) => {
+  const db = await api(page, me({ created: true }));
+  await cognito(page);
+  await page.goto('/account/');
+  await page.getByRole('main').getByRole('button', { name: 'Sign in' }).click();
+  await google(page).click();
+  await expect(page.getByRole('heading', { name: 'WELCOME, ADA' })).toBeVisible();
+  await page.getByRole('button', { name: 'Skip for now →' }).click();
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Delete my account' })).toBeVisible();
+  await expect(page).toHaveURL(/\/account\/$/);
+  await expect(page.getByRole('heading', { name: 'WELCOME, ADA' })).toHaveCount(0);
+  expect(db.calls.filter((c) => c.call === 'GET /me')).toHaveLength(1);
 });
 
 test('a returning sign-in goes back to the page it started from', async ({ page }) => {
@@ -284,7 +312,7 @@ test('R7-5: the sign-in library is not in the JS of /, /blog/ or an article', as
 
 test('no serious/critical axe violations on /account/ signed in', async ({ page }) => {
   await seedSession(page);
-  await api(page, me({ created: true }));
+  await api(page);
   await page.goto('/account/');
   await expect(page.getByLabel('Name')).toHaveValue('Ada Lovelace');
   await page.getByRole('button', { name: 'Ada Lovelace' }).click();
