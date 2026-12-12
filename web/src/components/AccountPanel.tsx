@@ -64,7 +64,7 @@ function Profile() {
         : (
           <>
             {note && <p ref={noteRef} tabIndex={-1} role="status" className="mt-6 text-bone outline-none">{note}</p>}
-            <ProfileForm me={me} onSaved={(p) => { setMe(p); setSaves((n) => n + 1); }} />
+            <ProfileForm me={me} onSaved={(p) => { setMe(p); setSaves((n) => n + 1); setNote(''); }} />
             <p className="mt-10 text-bone/80">
               How others see you: <ProfileCard key={saves} sub={me.sub}>{me.name}</ProfileCard>
             </p>
