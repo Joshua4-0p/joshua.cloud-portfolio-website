@@ -12,6 +12,8 @@ export default function SignInPanel() {
   const returnTo = useRef('/');
   const opener = useRef<Element | null>(null);
   const [busy, setBusy] = useState(false);
+  const starting = useRef(false); // double-click guard that does not wait for a re-render
+  const downOnBackdrop = useRef(false);
   const [error, setError] = useState('');
   const id = useId();
 
@@ -23,23 +25,29 @@ export default function SignInPanel() {
       if (!ref.current!.open) ref.current!.showModal();
     };
     // Back from Google's page via the bfcache: not stuck on a disabled button.
-    const onShow = (e: PageTransitionEvent) => { if (e.persisted) { setBusy(false); ref.current?.close(); } };
+    const onShow = (e: PageTransitionEvent) => { if (e.persisted) { starting.current = false; setBusy(false); ref.current?.close(); } };
     addEventListener(SIGN_IN_EVENT, onOpen);
     addEventListener('pageshow', onShow);
     return () => { removeEventListener(SIGN_IN_EVENT, onOpen); removeEventListener('pageshow', onShow); };
   }, []);
 
   const start = () => {
+    if (starting.current) return;
+    starting.current = true;
     setBusy(true);
     setError('');
     // Offline, or the chunk is gone after a deploy: say so instead of an unhandled rejection.
-    import('@/lib/auth').then((m) => m.signIn(returnTo.current)).catch(() => {
+    // Closed while the chunk loaded: do not redirect after the reader dismissed the panel.
+    import('@/lib/auth').then((m) => { if (ref.current?.open) return m.signIn(returnTo.current); }).catch(() => {
+      starting.current = false;
       setBusy(false);
       setError('Sign-in could not start. Try again.');
     });
   };
   // The opener may be gone (the phone menu closes when the panel opens): then the menu toggle.
   const onClose = () => {
+    starting.current = false;
+    setBusy(false);
     const back = opener.current;
     (back instanceof HTMLElement && back.isConnected ? back : document.querySelector<HTMLElement>('[aria-label="Open menu"]'))?.focus();
   };
@@ -50,7 +58,8 @@ export default function SignInPanel() {
       aria-labelledby={id}
       data-lenis-prevent
       onClose={onClose}
-      onClick={(e) => { if (e.target === e.currentTarget) ref.current?.close(); }} // the backdrop
+      onMouseDown={(e) => { downOnBackdrop.current = e.target === e.currentTarget; }}
+      onClick={(e) => { if (downOnBackdrop.current && e.target === e.currentTarget) ref.current?.close(); }} // the backdrop, not a selection drag ending on it
       className="mb-0 mt-auto w-full max-w-none rounded-t-2xl border-t rule bg-ink text-bone transition-transform duration-300 backdrop:bg-ink/80 starting:translate-y-full md:mr-0 md:ml-auto md:mt-0 md:h-full md:max-h-none md:w-[min(28rem,100vw)] md:rounded-none md:border-l md:border-t-0 md:starting:translate-x-full md:starting:translate-y-0"
     >
       <div className="flex min-h-full flex-col px-6 pb-8 pt-5 md:px-10 md:pt-8">

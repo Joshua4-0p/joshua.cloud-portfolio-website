@@ -104,6 +104,25 @@ test('Continue with Google goes to authorize with identity_provider=Google once,
   expect(seen.idp).toEqual(['Google']);
 });
 
+test('Esc while the sign-in chunk loads: no redirect after dismissal, and the reopened button is enabled', async ({ page }) => {
+  const seen = await cognito(page);
+  await page.goto('/blog/');
+  await page.waitForLoadState('networkidle');
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  await page.route(/\/_next\/static\/.*\.js/, async (r) => { await gate; await r.continue(); }); // the chunk is slow
+  await navSignIn(page).click();
+  await google(page).click();
+  await expect(google(page)).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(panel(page)).toBeHidden();
+  release();
+  await page.waitForLoadState('networkidle');
+  expect(seen.authorize).toBe(0);
+  await navSignIn(page).click();
+  await expect(google(page)).toBeEnabled();
+});
+
 test('phone menu: SIGN IN closes the menu and opens the panel; closing it focuses Open menu', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(ARTICLE);

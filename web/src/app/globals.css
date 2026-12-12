@@ -40,7 +40,7 @@ body {
 
 :focus-visible { outline: 2px solid var(--copper); outline-offset: 3px; }
 
-/* No page scroll behind an open dialog (the sign-in panel) */
+/* No page scroll behind an open dialog (the sign-in panel, admin modals) */
 html:has(dialog[open]) { overflow: hidden; }
 
 .sr-only {

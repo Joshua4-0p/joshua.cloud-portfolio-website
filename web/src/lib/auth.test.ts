@@ -39,8 +39,7 @@ describe('auth', () => {
       url = (await create.call(this, args)).url;
       throw new Error('stop');
     });
-    await expect(signIn('/x')).rejects.toThrow('stop');
-    spy.mockRestore();
+    try { await expect(signIn('/x')).rejects.toThrow('stop'); } finally { spy.mockRestore(); }
     const q = new URL(url).searchParams;
     expect(q.get('identity_provider')).toBe('Google');
     expect(q.get('redirect_uri')).toMatch(/\/account\/$/);
