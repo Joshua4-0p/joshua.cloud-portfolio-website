@@ -213,7 +213,7 @@
 
 ---
 
-### Task 3: BlogStack trusts the owner's client; the CDK site client is removed
+### Task 3: DROPPED (12 Dec): the owner's client has a client secret (see the spec amendment). The portfolio keeps the CDK client `blog-site`. The original text stays below for the record.
 
 **Files:**
 - Modify: `infra/lib/blog-stack.ts`:
@@ -275,7 +275,7 @@
 
 ---
 
-### Task 4: Switch the live site (controller; owner-approved AWS writes and push)
+### Task 4: Go live (controller; owner-approved). As amended: Step 1 only sets the owner's client to Google only. Steps 2–4 are not needed (no BlogStack, Amplify or urls change). Then Steps 5–7.
 
 Everything below writes to AWS or pushes. Do it only after the owner has approved this batch. Use the AWS MCP `run_script`, profile and region from the ledger.
 

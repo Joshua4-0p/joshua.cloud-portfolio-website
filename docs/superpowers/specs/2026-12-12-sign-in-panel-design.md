@@ -1,6 +1,6 @@
 # Sign-in panel and Google-only accounts — Design (short)
 
-Date: 12 Dec 2026 · Owner: Tiaya Fotseu Josue · Status: **approved by owner, 12 Dec 2026**
+Date: 12 Dec 2026 · Owner: Tiaya Fotseu Josue · Status: **approved by owner, 12 Dec 2026; amended 12 Dec (client, below)**
 Changes: `2026-12-08-blog-module-design.md` §4 (Auth: "managed login"), §8.6, §12 (Phase 7). Everything else stands.
 
 ## Why
@@ -14,6 +14,11 @@ The owner's rule: no AWS-looking screen, no password, and every step in the port
 1. **Google only for now.** Email sign-up and sign-in (a code sent by email, no password) come in Phase 9, once the domain exists and SES production access is granted. Until then nothing on the site offers email sign-in.
 2. **A panel, not a page.** Sign-in is a panel that opens over the page the reader is on. That keeps them on the article they were about to like.
 3. **Use the owner's app client** `josue.cloud portfolio website` (`40begltdemtkg8p91lgtpncagh`, no secret) for the portfolio site. The Phase 5 reason for avoiding it (a client secret) no longer applies.
+
+## Amendment (12 Dec 2026, during the build): the app client
+The owner's client `40begltdemtkg8p91lgtpncagh` turned out to have a client secret. Cognito keeps it in Secrets Manager, so `DescribeUserPoolClient` shows `ClientSecretArn` instead of `ClientSecret`, which is why it looked secret-free. Cognito does not allow deleting a client's last secret. A static site cannot keep a secret, so the portfolio **keeps the CDK client `blog-site`**. Its live settings already match what decision 3 wanted: Google only, no secret, PKCE, callbacks on `/account/`.
+
+So the "App client switch" bullet below is not done. Instead, the owner's client was set to **Google only**, because it was the one client in the pool that still offered a password sign-up. Phase 9 turns email sign-in on for `blog-site` (`-c emailSignIn=true`).
 
 ## Approaches considered
 - **A. Our own panel, and the Google button goes straight to Google (chosen).** The button sends readers to Cognito's authorize URL with `identity_provider=Google`. Cognito redirects at once to Google's account picker, so the AWS page is never shown. Every screen of ours is in the portfolio's design.
