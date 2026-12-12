@@ -47,7 +47,7 @@ const claims = (jwt: string): Record<string, unknown> => {
   }
 };
 // Only same-origin paths: never redirect off-site after sign-in.
-const safePath = (p: unknown) => (typeof p === 'string' && /^\/(?![/\\])/.test(p) ? p : '/');
+const safePath = (p: unknown) => (typeof p === 'string' && /^\/(?![/\\])[^\u0000-\u001f\u007f]*$/.test(p) ? p : '/');
 
 export async function signIn(returnTo = location.pathname + location.search): Promise<void> {
   await manager().signinRedirect({ state: safePath(returnTo) });

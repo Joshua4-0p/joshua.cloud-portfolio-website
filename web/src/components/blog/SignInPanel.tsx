@@ -7,6 +7,9 @@ import { SIGN_IN_EVENT } from '@/lib/session-hint';
  * Esc, focus trapping and the inert page come from the platform. "Continue with Google" loads the sign-in code
  * (oidc-client-ts) only on click (ruling R7-5) and goes straight to Google (identity_provider=Google).
  */
+// Google refuses OAuth in embedded webviews (disallowed_useragent). Heuristic: a false positive only adds a line of text.
+const IN_APP = /LinkedInApp|Instagram|FBAN|FBAV|; wv\)/;
+
 export default function SignInPanel() {
   const ref = useRef<HTMLDialogElement>(null);
   const returnTo = useRef('/');
@@ -15,6 +18,8 @@ export default function SignInPanel() {
   const starting = useRef(false); // double-click guard that does not wait for a re-render
   const downOnBackdrop = useRef(false);
   const [error, setError] = useState('');
+  const [inApp, setInApp] = useState(false);
+  const attempt = useRef(0); // per-attempt token: a stale import (Esc, reopen, click again) must not sign in twice
   const id = useId();
 
   useEffect(() => {
@@ -22,6 +27,7 @@ export default function SignInPanel() {
       returnTo.current = (e as CustomEvent<string>).detail;
       opener.current = document.activeElement;
       setError('');
+      setInApp(IN_APP.test(navigator.userAgent));
       if (!ref.current!.open) ref.current!.showModal();
     };
     // Back from Google's page via the bfcache: not stuck on a disabled button.
@@ -34,11 +40,12 @@ export default function SignInPanel() {
   const start = () => {
     if (starting.current) return;
     starting.current = true;
+    const mine = ++attempt.current;
     setBusy(true);
     setError('');
     // Offline, or the chunk is gone after a deploy: say so instead of an unhandled rejection.
     // Closed while the chunk loaded: do not redirect after the reader dismissed the panel.
-    import('@/lib/auth').then((m) => { if (ref.current?.open) return m.signIn(returnTo.current); }).catch(() => {
+    import('@/lib/auth').then((m) => { if (ref.current?.open && mine === attempt.current) return m.signIn(returnTo.current); }).catch(() => {
       starting.current = false;
       setBusy(false);
       setError('Sign-in could not start. Try again.');
@@ -46,6 +53,7 @@ export default function SignInPanel() {
   };
   // The opener may be gone (the phone menu closes when the panel opens): then the menu toggle.
   const onClose = () => {
+    attempt.current++;
     starting.current = false;
     setBusy(false);
     const back = opener.current;
@@ -75,6 +83,7 @@ export default function SignInPanel() {
         <h2 id={id} className="mt-4 font-display text-6xl md:text-7xl">SIGN IN</h2>
         <p className="mt-6 text-bone/85">Like articles, comment and reply.</p>
         <p className="mt-1 text-bone/85">No password: use your Google account.</p>
+        {inApp && <p className="mt-6 text-sm text-copper-hi">Google sign-in doesn&apos;t work inside this app&apos;s browser. Open this page in Safari or Chrome (use the app&apos;s ⋯ menu → Open in browser), then sign in.</p>}
         <button
           type="button"
           disabled={busy}

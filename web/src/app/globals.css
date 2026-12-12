@@ -41,7 +41,7 @@ body {
 :focus-visible { outline: 2px solid var(--copper); outline-offset: 3px; }
 
 /* No page scroll behind an open dialog (the sign-in panel, admin modals) */
-html:has(dialog[open]) { overflow: hidden; }
+html:has(dialog[open]) { overflow: hidden; scrollbar-gutter: stable; } /* the hidden scrollbar's space stays reserved: no sideways jump (only while open, so no page shifts otherwise) */
 
 .sr-only {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;

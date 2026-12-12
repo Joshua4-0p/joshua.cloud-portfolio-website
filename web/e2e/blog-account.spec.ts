@@ -20,7 +20,7 @@ async function api(page: Page, first: Record<string, unknown> = me()) {
       db.profile = { ...db.profile, ...body };
       return ok(db.profile);
     }
-    if (call.endsWith('/comments')) return ok({ items: [] });
+    if (call.startsWith('GET ') && call.endsWith('/comments')) return ok({ items: [] });
     if (call === 'DELETE /me') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*' } });
     if (call === `GET /users/${SUB}`) {
       const { sub, name, picture, headline, profession, role, country, email, emailPublic } = db.profile as Record<string, string>;
@@ -76,12 +76,30 @@ test('first sign-in started on /account/: Skip shows the account view, no reload
   await page.getByRole('main').getByRole('button', { name: 'Sign in' }).click();
   await google(page).click();
   await expect(page.getByRole('heading', { name: 'WELCOME, ADA' })).toBeVisible();
+  const r = await new AxeBuilder({ page }).analyze();
+  expect(r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([]);
   await page.getByRole('button', { name: 'Skip for now →' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'You can edit your profile any time.' })).toBeFocused();
   await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Delete my account' })).toBeVisible();
   await expect(page).toHaveURL(/\/account\/$/);
   await expect(page.getByRole('heading', { name: 'WELCOME, ADA' })).toHaveCount(0);
   expect(db.calls.filter((c) => c.call === 'GET /me')).toHaveLength(1);
+});
+
+test('first sign-in started on /account/: Skip is disabled while saving; after Save the confirmation is focused', async ({ page }) => {
+  const db = await api(page, me({ created: true }));
+  await cognito(page);
+  await page.route(API, async (route) => { if (route.request().method() === 'PUT') await new Promise((r) => setTimeout(r, 600)); await route.fallback(); });
+  await page.goto('/account/');
+  await page.getByRole('main').getByRole('button', { name: 'Sign in' }).click();
+  await google(page).click();
+  await page.getByRole('button', { name: 'Save and continue' }).click();
+  await expect(page.getByRole('button', { name: 'Skip for now →' })).toBeDisabled();
+  const note = page.getByRole('status').filter({ hasText: 'Profile saved.' });
+  await expect(note).toBeFocused();
+  expect(db.calls.filter((c) => c.call === 'PUT /me')).toHaveLength(1);
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
 });
 
 test('a returning sign-in goes back to the page it started from', async ({ page }) => {
@@ -149,6 +167,23 @@ test('Esc while the sign-in chunk loads: no redirect after dismissal, and the re
   expect(seen.authorize).toBe(0);
   await navSignIn(page).click();
   await expect(google(page)).toBeEnabled();
+});
+
+test.describe('in-app browser', () => {
+  test.use({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 [LinkedInApp]/9.30.1' });
+  test('LinkedIn-style UA: the panel says Google sign-in will not work here, and keeps the button', async ({ page }) => {
+    await page.goto(ARTICLE);
+    await navSignIn(page).click();
+    await expect(panel(page).getByText("Google sign-in doesn't work inside this app's browser. Open this page in Safari or Chrome (use the app's ⋯ menu → Open in browser), then sign in.")).toBeVisible();
+    await expect(google(page)).toBeEnabled();
+  });
+});
+
+test('a normal browser does not get the in-app notice', async ({ page }) => {
+  await page.goto(ARTICLE);
+  await navSignIn(page).click();
+  await expect(google(page)).toBeVisible();
+  await expect(panel(page).getByText(/doesn't work inside this app's browser/)).toHaveCount(0);
 });
 
 test('phone menu: SIGN IN closes the menu and opens the panel; closing it focuses Open menu', async ({ page }) => {

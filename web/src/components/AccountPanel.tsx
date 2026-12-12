@@ -38,6 +38,9 @@ export default function AccountPanel() {
 function Profile() {
   const [me, setMe] = useState<MyProfile | 'error' | null>(null);
   const [saves, setSaves] = useState(0);
+  const [note, setNote] = useState(''); // set when Welcome hands over to the account view in place
+  const noteRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (note) noteRef.current?.focus(); }, [note]);
   useEffect(() => {
     void loadMe().then((r) => {
       meRequest = undefined; // a later visit (client-side navigation) reads fresh data
@@ -47,7 +50,11 @@ function Profile() {
 
   if (me === null) return <p className="text-bone/70">Loading your profile…</p>;
   if (me !== 'error' && me.created) {
-    const done = (saved?: MyProfile) => (returnTo && returnTo !== '/account/' ? location.replace(returnTo) : setMe(saved ?? { ...me, created: undefined }));
+    const done = (saved?: MyProfile) => {
+      if (returnTo && new URL(returnTo, location.origin).pathname !== '/account/') return location.replace(returnTo);
+      setMe({ ...(saved ?? me), created: undefined });
+      setNote(saved ? 'Profile saved.' : 'You can edit your profile any time.');
+    };
     return <Welcome me={me} onDone={done} />;
   }
   return (
@@ -56,6 +63,7 @@ function Profile() {
         ? <p role="alert" className="text-copper-hi">Your profile could not be loaded. Please reload the page.</p>
         : (
           <>
+            {note && <p ref={noteRef} tabIndex={-1} role="status" className="mt-6 text-bone outline-none">{note}</p>}
             <ProfileForm me={me} onSaved={(p) => { setMe(p); setSaves((n) => n + 1); }} />
             <p className="mt-10 text-bone/80">
               How others see you: <ProfileCard key={saves} sub={me.sub}>{me.name}</ProfileCard>

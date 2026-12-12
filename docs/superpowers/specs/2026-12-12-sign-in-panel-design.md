@@ -13,7 +13,7 @@ The owner's rule: no AWS-looking screen, no password, and every step in the port
 ## Decisions (owner, 12 Dec 2026)
 1. **Google only for now.** Email sign-up and sign-in (a code sent by email, no password) come in Phase 9, once the domain exists and SES production access is granted. Until then nothing on the site offers email sign-in.
 2. **A panel, not a page.** Sign-in is a panel that opens over the page the reader is on. That keeps them on the article they were about to like.
-3. **Use the owner's app client** `josue.cloud portfolio website` (`40begltdemtkg8p91lgtpncagh`, no secret) for the portfolio site. The Phase 5 reason for avoiding it (a client secret) no longer applies.
+3. **Use the owner's app client** `josue.cloud portfolio website` (`40begltdemtkg8p91lgtpncagh`, no secret) for the portfolio site. The Phase 5 reason for avoiding it (a client secret) no longer applies. (superseded — see Amendment)
 
 ## Amendment (12 Dec 2026, during the build): the app client
 The owner's client `40begltdemtkg8p91lgtpncagh` turned out to have a client secret. Cognito keeps it in Secrets Manager, so `DescribeUserPoolClient` shows `ClientSecretArn` instead of `ClientSecret`, which is why it looked secret-free. Cognito does not allow deleting a client's last secret. A static site cannot keep a secret, so the portfolio **keeps the CDK client `blog-site`**. Its live settings already match what decision 3 wanted: Google only, no secret, PKCE, callbacks on `/account/`.
@@ -74,7 +74,7 @@ The existing `/account/` page keeps the same form for later edits, plus Sign out
   - `created: true` → the welcome step, with `returnTo` kept for "Save and continue" and "Skip".
   - Otherwise → straight back to `returnTo`.
   - The R7-3 retry on "Already found an entry" stays.
-- **App client switch.** These changes are made by API, because the client is console-managed like the pool:
+- **App client switch.** These changes are made by API, because the client is console-managed like the pool: (superseded — see Amendment)
   - On the owner's client, add callback URLs `<site>/account/` and `http://localhost:3000/account/`, and logout URLs `<site>/` and `http://localhost:3000/`.
   - Set its identity providers to **Google only** until Phase 9, so nobody can reach a password sign-up through AWS's page with this client. Its auth flows stay as they are.
   - In `BlogStack`, the portfolio API's JWT authorizer audience becomes this client, read from context `siteClientId` with the default `40begltdemtkg8p91lgtpncagh`.
@@ -102,11 +102,11 @@ The existing `/account/` page keeps the same form for later edits, plus Sign out
   - A first sign-in shows the welcome step; Skip and Save both return to the article.
   - A returning user goes straight back to the article.
   - No `oidc-client-ts` in the initial JS.
-- **Stack test:** the portfolio authorizer audience is `siteClientId`; there is no CDK site client.
+- **Stack test:** the portfolio authorizer audience is `siteClientId`; there is no CDK site client. (superseded — see Amendment)
 - **Live:**
   - A Google sign-in from an article goes through Google only and comes back to the article.
   - A new Google account sees the welcome step.
-  - Like and comment work with the new client's tokens.
+  - Like and comment work with the new client's tokens. (superseded — see Amendment)
 
 ## Left to the builder
 Panel width and animation timing, copy within the facts above, component split (`SignInPanel` plus an opener used by Nav, LikeButton and Comments), welcome-step layout details.

@@ -45,6 +45,15 @@ describe('auth', () => {
     expect(q.get('redirect_uri')).toMatch(/\/account\/$/);
   });
 
+  it('safePath: control characters in the return path fall back to /', async () => {
+    const states: unknown[] = [];
+    const spy = vi.spyOn(OidcClient.prototype, 'createSigninRequest').mockImplementation(async (args) => { states.push(args.state); throw new Error('stop'); });
+    try {
+      for (const p of ['/\t/evil.example', '/a\nb', '/ok?x=1']) await expect(signIn(p)).rejects.toThrow('stop');
+    } finally { spy.mockRestore(); }
+    expect(states).toEqual(['/', '/', '/ok?x=1']);
+  });
+
   describe('refresh failure', () => {
     const KEY = `oidc.user:${ISSUER}:test-client`;
     const expired = () => localStorage.setItem(KEY, JSON.stringify({

@@ -54,7 +54,7 @@ export default function ProfileForm({ me, onSaved, submitLabel = 'Save profile',
         <button type="submit" disabled={state.busy} className="rounded-full bg-copper px-6 py-3 font-medium text-ink hover:bg-copper-hi disabled:opacity-60">
           {state.busy ? 'Saving…' : submitLabel}
         </button>
-        {children}
+        {children && <fieldset disabled={state.busy} className="contents">{children}</fieldset>}
         <p role="status" className="text-bone">{state.ok}</p>
         <p role="alert" className="text-copper-hi">{state.error}</p>
       </div>

@@ -2,13 +2,13 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Replace the AWS managed-login screens with a sign-in panel in the portfolio's own design. The panel offers Google only and goes straight to Google. A first sign-in gets a welcome step. The portfolio site moves to the owner's app client.
+**Goal:** Replace the AWS managed-login screens with a sign-in panel in the portfolio's own design. The panel offers Google only and goes straight to Google. A first sign-in gets a welcome step. The portfolio site moves to the owner's app client. (superseded — see Amendment)
 
 **Architecture:**
 - One `SignInPanel` (native `<dialog>`) is mounted in `Nav`. Any opener (nav, Like, "Sign in to comment", the account page, a 401) dispatches a window event with the return path.
 - "Continue with Google" loads `oidc-client-ts` on click and redirects with `identity_provider=Google`.
 - The `/account/` callback keeps the return path, so the welcome step can send the reader back.
-- `BlogStack` drops its CDK site client. The portfolio authorizer trusts the owner's console client, read from context.
+- `BlogStack` drops its CDK site client. The portfolio authorizer trusts the owner's console client, read from context. (superseded — see Amendment)
 
 **Tech Stack:** Next.js 16 static export, React, Tailwind, oidc-client-ts, Playwright + axe, Vitest; AWS CDK v2 (TypeScript), Cognito, API Gateway HTTP API, Amplify.
 
@@ -35,7 +35,7 @@
   - `Tell readers a little about you (all optional):`
   - Buttons `Save and continue` and `Skip for now →`.
   - `Show my email on my profile` stays off by default.
-- **Owner's app client:** `josue.cloud portfolio website`, `40begltdemtkg8p91lgtpncagh`, no secret.
+- **Owner's app client:** `josue.cloud portfolio website`, `40begltdemtkg8p91lgtpncagh`, no secret. (superseded — see Amendment)
   - Context key `siteClientId`, default `40begltdemtkg8p91lgtpncagh`.
   - The admin client and admin site are unchanged.
 - **Never commit** the admin site URL, admin app id, admin API URL or admin client id, nor any private email address.
